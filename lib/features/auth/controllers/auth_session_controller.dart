@@ -4,16 +4,33 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/database/app_database.dart';
 import '../../../core/notifications/push_notifications.dart';
 import '../../../core/storage/token_storage.dart';
+import '../../booking/data/booking_draft_repository.dart';
 
 class AuthSessionController extends ChangeNotifier {
-  AuthSessionController(this._tokenStorage, {this.pushNotifications});
+  AuthSessionController(
+    this._tokenStorage, {
+    this.pushNotifications,
+    this.draftRepository,
+    this.database,
+    this.onSignedOut,
+    this.onSessionRestored,
+  });
 
   final TokenStorage _tokenStorage;
   final PushNotifications? pushNotifications;
+  final BookingDraftRepository? draftRepository;
+  final AppDatabase? database;
+  final void Function()? onSignedOut;
+
+  /// Dipanggil sekali per token saat sesi valid dibaca kembali (bukan saat
+  /// login), untuk memulihkan popup kontak setelah aplikasi dibuka ulang.
+  final void Function(String token)? onSessionRestored;
 
   bool _started = false;
+  String? _restoredToken;
 
   void start() {
     if (_started) return;
@@ -27,10 +44,16 @@ class AuthSessionController extends ChangeNotifier {
     pushNotifications?.stopTokenSync();
   }
 
-  Future<bool> hasSession() async {
+  Future<bool> hasSession({bool triggerRestore = true}) async {
     try {
-      final token = await _tokenStorage.readAccessToken();
-      final expiresAt = await _tokenStorage.readExpiresAt();
+      final token = await _tokenStorage.readAccessToken().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => null,
+      );
+      final expiresAt = await _tokenStorage.readExpiresAt().timeout(
+        const Duration(seconds: 8),
+        onTimeout: () => null,
+      );
       final isValid =
           token != null &&
           token.isNotEmpty &&
@@ -41,6 +64,12 @@ class AuthSessionController extends ChangeNotifier {
         await _tokenStorage.clearSession();
       } else {
         start();
+        final restored = _restoredToken;
+        final callback = onSessionRestored;
+        if (triggerRestore && restored != token && callback != null) {
+          _restoredToken = token;
+          callback(token);
+        }
       }
       return isValid;
     } catch (_) {
@@ -56,6 +85,9 @@ class AuthSessionController extends ChangeNotifier {
   /// Persists the session so the customer stays signed in after the app is
   /// closed. Without a stored expiry [hasSession] would always be false.
   Future<void> createSession(String token, {int? expiresInSeconds}) async {
+    await draftRepository?.clearDraft();
+    await draftRepository?.clearServerBooking();
+    await _clearAccountCaches();
     await _tokenStorage.writeAccessToken(token);
     final seconds =
         expiresInSeconds ?? _secondsUntilExpiry(token) ?? _fallbackSeconds;
@@ -101,7 +133,7 @@ class AuthSessionController extends ChangeNotifier {
   Future<void> _linkFcmToken() async {
     try {
       stop();
-      await hasSession();
+      await hasSession(triggerRestore: false);
     } catch (_) {
       // Gagal menyambungkan token FCM tidak membatalkan sesi.
     }
@@ -119,12 +151,24 @@ class AuthSessionController extends ChangeNotifier {
     );
   }
 
+  Future<void> _clearAccountCaches() async {
+    final db = database;
+    if (db == null) return;
+    await db.clearAddressCache();
+    await db.clearServiceCache();
+  }
+
   Future<void> signOut() async {
+    onSignedOut?.call();
+    _restoredToken = null;
     stop();
     try {
       // Keep JWT available until ownership-scoped unregister finishes.
       await pushNotifications?.unregisterCurrentDevice();
     } finally {
+      await draftRepository?.clearDraft();
+      await draftRepository?.clearServerBooking();
+      await _clearAccountCaches();
       await _tokenStorage.clearSession();
     }
   }

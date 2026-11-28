@@ -18,8 +18,11 @@ import 'features/address/domain/models/address_model.dart';
 import 'features/address/pages/address_list_page.dart';
 import 'features/address/pages/add_address_page.dart';
 import 'features/auth/pages/login_page.dart';
+import 'features/auth/pages/forgot_password_page.dart';
 import 'features/auth/pages/register_page.dart';
 import 'features/auth/controllers/auth_session_controller.dart';
+import 'features/auth/controllers/contact_completion_controller.dart';
+import 'features/auth/widgets/contact_completion_gate.dart';
 import 'features/booking/controllers/booking_controller.dart';
 import 'features/booking/data/booking_draft_repository.dart';
 import 'features/booking/data/customer_booking_api.dart';
@@ -62,6 +65,7 @@ class CleanGoApp extends StatefulWidget {
     required this.tokenStorage,
     this.initialServiceFilter,
     this.initialBookingDraft,
+    this.initialServerBookingDraft,
     this.initialBookingService,
     this.initialBookingAddress,
     this.pushNotifications,
@@ -76,6 +80,7 @@ class CleanGoApp extends StatefulWidget {
   final String? initialServiceFilter;
   final BookingDraftRepository bookingRepository;
   final BookingDraft? initialBookingDraft;
+  final ServerBookingDraft? initialServerBookingDraft;
   final ServiceModel? initialBookingService;
   final CleaningAddress? initialBookingAddress;
   final AppPreferences preferences;
@@ -115,6 +120,7 @@ class _NotificationRouteObserver extends NavigatorObserver {
 
 class _CleanGoAppState extends State<CleanGoApp> {
   late final MessageController _messageController;
+  late final ContactCompletionController _contactCompletionController;
   PushNotifications? _push;
   final _navigatorKey = GlobalKey<NavigatorState>();
   RemoteMessage? _pendingTap;
@@ -156,6 +162,9 @@ class _CleanGoAppState extends State<CleanGoApp> {
   @override
   void initState() {
     super.initState();
+    _contactCompletionController = ContactCompletionController(
+      store: widget.preferences,
+    );
     _messageController = MessageController(
       notificationApi: CustomerNotificationApi(
         tokenStorage: widget.tokenStorage,
@@ -195,10 +204,21 @@ class _CleanGoAppState extends State<CleanGoApp> {
       providers: [
         Provider<AppPreferences>.value(value: widget.preferences),
         Provider<TokenStorage>.value(value: widget.tokenStorage),
+        ChangeNotifierProvider<ContactCompletionController>.value(
+          value: _contactCompletionController,
+        ),
         ChangeNotifierProvider(
           create: (_) => AuthSessionController(
             widget.tokenStorage,
             pushNotifications: _push,
+            draftRepository: widget.bookingRepository,
+            database: widget.database,
+            onSignedOut: _contactCompletionController.clear,
+            onSessionRestored: (token) {
+              unawaited(
+                _contactCompletionController.restore(accessToken: token),
+              );
+            },
           ),
         ),
         ChangeNotifierProvider(
@@ -216,6 +236,7 @@ class _CleanGoAppState extends State<CleanGoApp> {
           create: (_) => BookingController(
             repository: widget.bookingRepository,
             initialDraft: widget.initialBookingDraft,
+            initialServerBooking: widget.initialServerBookingDraft,
             initialService: widget.initialBookingService,
             initialAddress: widget.initialBookingAddress,
             bookingApi: CustomerBookingApi(tokenStorage: widget.tokenStorage),
@@ -256,10 +277,14 @@ class _CleanGoAppState extends State<CleanGoApp> {
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         builder: (context, child) {
-          return GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-            child: child ?? const SizedBox.shrink(),
+          return ContactCompletionGate(
+            controller: _contactCompletionController,
+            navigatorKey: _navigatorKey,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+              child: child ?? const SizedBox.shrink(),
+            ),
           );
         },
         home: const SplashPage(),
@@ -267,6 +292,7 @@ class _CleanGoAppState extends State<CleanGoApp> {
           AppRoutes.splash: (_) => const SplashPage(),
           AppRoutes.onboarding: (_) => const OnboardingPage(),
           AppRoutes.login: (_) => const LoginPage(),
+          AppRoutes.forgotPassword: (_) => const ForgotPasswordPage(),
           AppRoutes.home: (_) => const HomePage(),
           AppRoutes.register: (_) => const RegisterPage(),
           AppRoutes.services: (_) => const ServiceListPage(),

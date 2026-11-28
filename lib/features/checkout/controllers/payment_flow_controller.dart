@@ -42,10 +42,13 @@ class PaymentFlowController {
     required int servicePrice,
     required int platformFee,
     required int discountAmount,
+    String? promoCode,
     bool checkStatus = false,
     DateTime? now,
   }) async {
     if (_completed) return _isSameDay;
+    // Set sebelum cek draf agar booking ulang memakai kode promo yang sama.
+    if (promoCode != null) booking.promoCode = promoCode;
     _bookingId ??= booking.serverBookingId;
     if (_bookingId == null) {
       final scheduleError = booking.validateSchedule(now: now);
@@ -128,10 +131,10 @@ class PaymentFlowController {
     } else {
       orders.createOrderFromBooking(
         serviceDurationMinutes: booking.service?.durationMinutes,
-        serviceName: booking.service?.title ?? 'Deep Cleaning',
+        serviceName: booking.service?.title ?? '',
         serviceImagePath:
             booking.service?.imagePath ??
-            'assets/images/service_deep_cleaning.jpeg',
+            'assets/icons/service_placeholder.svg',
         price: totalPayment,
         address: formattedAddress,
         destinationSubAddress: selectedAddress.note,

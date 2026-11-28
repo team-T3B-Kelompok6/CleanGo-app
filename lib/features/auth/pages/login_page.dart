@@ -7,11 +7,13 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/app_notice.dart';
 import '../controllers/auth_session_controller.dart';
+import '../controllers/contact_completion_controller.dart';
 import '../data/api_auth_service.dart';
-import '../data/dummy_auth_service.dart';
+import '../data/auth_validators.dart';
 import '../data/google_sign_in_service.dart';
 import '../../service/controllers/service_controller.dart';
 import 'register_page.dart';
+import 'forgot_password_page.dart';
 import '../widgets/auth_social_buttons.dart';
 import '../widgets/auth_text_field.dart';
 import '../../profile/controllers/profile_controller.dart';
@@ -218,7 +220,11 @@ class _LoginPageState extends State<LoginPage> {
                           const SizedBox(height: 8),
                           Center(
                             child: TextButton(
-                              onPressed: () {},
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const ForgotPasswordPage(),
+                                ),
+                              ),
                               style: TextButton.styleFrom(
                                 foregroundColor: AppColors.primary,
                                 minimumSize: Size.zero,
@@ -289,6 +295,12 @@ class _LoginPageState extends State<LoginPage> {
         if (mounted) await context.read<AddressController>().loadFromApi();
       } catch (_) {}
 
+      if (!mounted) return;
+      await context.read<ContactCompletionController>().start(
+        user: result.user,
+        method: ContactCompletionMethod.google,
+        accessToken: result.token,
+      );
       if (!mounted) return;
       Navigator.of(context).pushReplacementNamed(AppRoutes.home);
     } on ApiException catch (e) {
@@ -364,6 +376,12 @@ class _LoginPageState extends State<LoginPage> {
         if (mounted) await context.read<AddressController>().loadFromApi();
       } catch (_) {}
 
+      if (!mounted) return;
+      await context.read<ContactCompletionController>().start(
+        user: result.user,
+        method: ContactCompletionMethod.phone,
+        accessToken: result.token,
+      );
       if (!mounted) return;
       Navigator.of(context).pushReplacementNamed(AppRoutes.home);
     } on ApiException catch (e) {

@@ -8,7 +8,7 @@ import 'package:cleango_app/features/checkout/controllers/payment_flow_controlle
 import 'package:cleango_app/features/checkout/domain/models/payment_method_model.dart';
 import 'package:cleango_app/features/order/controllers/order_controller.dart';
 import 'package:cleango_app/features/order/domain/models/order_model.dart';
-import 'package:cleango_app/features/service/data/service_data.dart';
+import '../../fixtures/demo_services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -46,7 +46,7 @@ void main() {
         longitude: 112.61,
       );
       booking = BookingController(bookingApi: api)
-        ..startBooking(ServiceData.services.first);
+        ..startBooking(DemoServices.demoServices.first);
       booking.selectDate(DateTime(2030, 1, 3));
       await booking.loadAvailability();
       booking.selectTime('10:00');
@@ -59,6 +59,27 @@ void main() {
       booking.dispose();
       addresses.dispose();
       orders.dispose();
+    });
+
+    test('kode promo diteruskan ke server dan mengubah kunci draf', () async {
+      await controller.createOrder(
+        booking: booking,
+        addresses: addresses,
+        orders: orders,
+        method: paymentMethodByType(PaymentMethodType.cash),
+        totalPayment: 'Rp145.000',
+        servicePrice: 150000,
+        platformFee: 5000,
+        discountAmount: 10000,
+        promoCode: 'hemat10',
+        now: DateTime(2030, 1, 2),
+      );
+      expect(api.lastPromoCode, 'HEMAT10');
+
+      api.lastPromoCode = null;
+      await booking.createBookingOnServer();
+      expect(api.createdCount, 2);
+      expect(api.lastPromoCode, 'HEMAT10');
     });
 
     test('cash completion clears draft before identical new booking', () async {
@@ -393,6 +414,7 @@ class _BookingApi extends CustomerBookingApi {
   int fetchCalls = 0;
   String status = 'paid';
   bool timeoutPayment = false;
+  String? lastPromoCode;
 
   @override
   Future<List<BookingSlotInfo>> availability({
@@ -410,8 +432,10 @@ class _BookingApi extends CustomerBookingApi {
     required String time,
     String? addressId,
     String notes = '',
+    String? promoCode,
   }) async {
     createdCount++;
+    lastPromoCode = promoCode;
     return const CreatedBooking(
       id: '42',
       code: 'CG-42',

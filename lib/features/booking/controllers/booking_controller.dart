@@ -13,6 +13,7 @@ class BookingController extends ChangeNotifier {
   BookingController({
     this.repository,
     BookingDraft? initialDraft,
+    ServerBookingDraft? initialServerBooking,
     ServiceModel? initialService,
     CleaningAddress? initialAddress,
     CustomerBookingApi? bookingApi,
@@ -24,6 +25,16 @@ class BookingController extends ChangeNotifier {
        _addressId = initialDraft?.addressId,
        _note = initialDraft?.note ?? initialNote {
     _ensureTimeSelection();
+    if (initialServerBooking != null &&
+        initialServerBooking.key == _draftKey) {
+      _serverDraftKey = _draftKey;
+      _serverDraft = CreatedBooking(
+        id: initialServerBooking.id,
+        code: '',
+        status: '',
+        totalAmount: 0,
+      );
+    }
   }
 
   static DateTime get initialDate => DateUtils.dateOnly(DateTime.now());
@@ -71,14 +82,24 @@ class BookingController extends ChangeNotifier {
   CleaningAddress _address;
   String? _addressId;
   String _note;
+  String _promoCode = '';
   String? _serverDraftKey;
   CreatedBooking? _serverDraft;
   Future<CreatedBooking?>? _creatingDraft;
 
   String get _draftKey =>
-      '${_service?.id}|${isoDate(_selectedDate)}|$_selectedTime|$_addressId|$_note';
+      '${_service?.id}|${isoDate(_selectedDate)}|$_selectedTime|$_addressId|$_note|$_promoCode';
   String? get serverBookingId =>
       _serverDraftKey == _draftKey ? _serverDraft?.id : null;
+
+  /// Kode promo yang dikirim ke server; kosong berarti tanpa promo.
+  String get promoCode => _promoCode;
+  set promoCode(String value) {
+    final normalized = value.trim().toUpperCase();
+    if (normalized == _promoCode) return;
+    _promoCode = normalized;
+    notifyListeners();
+  }
 
   ServiceModel? get service => _service;
   DateTime get selectedDate => _selectedDate;
@@ -181,6 +202,7 @@ class BookingController extends ChangeNotifier {
       time: _selectedTime,
       addressId: _addressId,
       notes: _note,
+      promoCode: _promoCode.isEmpty ? null : _promoCode,
     );
     _creatingDraft = request;
     try {
@@ -188,6 +210,9 @@ class BookingController extends ChangeNotifier {
       if (_serverDraftKey == key && identical(_creatingDraft, request)) {
         _serverDraft = created;
       }
+      await repository?.saveServerBooking(
+        ServerBookingDraft(id: created.id, key: key),
+      );
       return created;
     } finally {
       if (identical(_creatingDraft, request)) _creatingDraft = null;
@@ -389,6 +414,7 @@ class BookingController extends ChangeNotifier {
     _serverDraft = null;
     _creatingDraft = null;
     await repository?.clearDraft();
+    await repository?.clearServerBooking();
   }
 
   void _persistDraft() {

@@ -60,6 +60,31 @@ class ApiAuthService {
     return _parseAuthResult(response);
   }
 
+  Future<void> forgotPassword({
+    required String identifier,
+    required String channel,
+  }) async {
+    await _client.post(
+      '${ApiConfig.customerAuth}/forgot-password',
+      body: {'identifier': identifier, 'channel': channel},
+    );
+  }
+
+  Future<void> resetPassword({
+    required String identifier,
+    required String otp,
+    required String newPassword,
+  }) async {
+    await _client.post(
+      '${ApiConfig.customerAuth}/reset-password',
+      body: {
+        'identifier': identifier,
+        'otp': otp,
+        'newPassword': newPassword,
+      },
+    );
+  }
+
   AuthResult _parseAuthResult(Map<String, dynamic> response) {
     final data = response['data'] as Map<String, dynamic>?;
     final token = data?['token'] as String?;
@@ -95,6 +120,7 @@ class User {
     required this.email,
     this.phone,
     required this.role,
+    this.authProvider,
   });
 
   final int id;
@@ -102,6 +128,7 @@ class User {
   final String email;
   final String? phone;
   final String role;
+  final String? authProvider;
 
   factory User.fromJson(Map<String, dynamic> json) {
     return User(
@@ -110,6 +137,7 @@ class User {
       email: json['email'] as String? ?? '',
       phone: json['phone'] as String?,
       role: json['role'] as String? ?? 'customer',
+      authProvider: json['authProvider'] as String?,
     );
   }
 }

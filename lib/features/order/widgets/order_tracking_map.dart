@@ -252,25 +252,21 @@ class _OrderTrackingMapState extends State<OrderTrackingMap> {
                         ),
                       ],
                     ),
-                  MarkerLayer(
-                    markers: [
-                      // 1. Marker Tujuan (Rumah Anda)
-                      if (_hasDestination)
-                        Marker(
-                          point: _destinationPoint,
-                          width: 110,
-                          height: 80,
-                          child: _buildDestinationMarker(),
-                        ),
-                      if (cleanerPosition != null && _isTravelStage)
-                        Marker(
-                          point: cleanerPosition,
-                          width: 120,
-                          height: 72,
-                          child: _buildCleanerMarker(),
-                        ),
-                    ],
-                  ),
+                  if (cleanerPosition != null && _isTravelStage)
+                    TweenAnimationBuilder<LatLng>(
+                      key: ValueKey(widget.order.orderNumber),
+                      duration:
+                          _isLocationStale ||
+                              MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 750),
+                      tween: _LocationTween(cleanerPosition),
+                      child: _buildCleanerMarker(),
+                      builder: (_, position, child) =>
+                          _mapMarkers(position, child),
+                    )
+                  else
+                    _mapMarkers(),
                   const RichAttributionWidget(
                     attributions: [
                       TextSourceAttribution('OpenStreetMap contributors'),
@@ -355,6 +351,20 @@ class _OrderTrackingMapState extends State<OrderTrackingMap> {
       ),
     );
   }
+
+  Widget _mapMarkers([LatLng? cleanerPosition, Widget? cleaner]) => MarkerLayer(
+    markers: [
+      if (_hasDestination)
+        Marker(
+          point: _destinationPoint,
+          width: 110,
+          height: 80,
+          child: _buildDestinationMarker(),
+        ),
+      if (cleanerPosition != null && cleaner != null)
+        Marker(point: cleanerPosition, width: 120, height: 72, child: cleaner),
+    ],
+  );
 
   Widget _buildCleanerMarker() {
     final label = _isLocationStale
@@ -507,4 +517,14 @@ class _OrderTrackingMapState extends State<OrderTrackingMap> {
       ),
     );
   }
+}
+
+class _LocationTween extends Tween<LatLng> {
+  _LocationTween(LatLng point) : super(begin: point, end: point);
+
+  @override
+  LatLng lerp(double t) => LatLng(
+    begin!.latitude + (end!.latitude - begin!.latitude) * t,
+    begin!.longitude + (end!.longitude - begin!.longitude) * t,
+  );
 }

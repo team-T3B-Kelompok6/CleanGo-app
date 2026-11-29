@@ -406,6 +406,7 @@ void main() {
         await controller.loadFromApi();
         expect(controller.scheduledOrder.orderNumber, '#9');
         expect(controller.etaAvailable, isTrue);
+        expect(controller.etaDetail, isNull);
         expect(controller.scheduledOrder.etaUpdatedAt, updatedAt);
         expect(controller.scheduledOrder.cleanerLatitude, -7.97);
       },
@@ -450,6 +451,7 @@ void main() {
         expect(controller.etaAvailable, isFalse);
         expect(controller.etaLoading, isFalse);
         expect(controller.etaHeadline, 'ETA belum tersedia');
+        expect(controller.etaDetail, 'Rute belum tersedia');
         expect(controller.etaError, 'Rute belum tersedia');
       },
     );

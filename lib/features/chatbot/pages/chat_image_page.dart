@@ -155,10 +155,23 @@ class _ChatImagePageState extends State<ChatImagePage> {
         _error = 'Analisis foto gagal. Pilih foto lagi untuk mencoba ulang.';
       }
     } finally {
-      _clearPhoto();
+      if (_result == null) _clearPhoto();
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  Widget _photoPreview(Uint8List bytes, String label) => ClipRRect(
+    borderRadius: BorderRadius.circular(12),
+    child: Image.memory(
+      bytes,
+      width: double.infinity,
+      height: 220,
+      fit: BoxFit.contain,
+      semanticLabel: label,
+      errorBuilder: (_, _, _) =>
+          const Text('Pratinjau foto tidak dapat ditampilkan.'),
+    ),
+  );
 
   String _grade(ImageAnalysis result) => result.needsClarification
       ? 'Belum dapat dinilai'
@@ -173,8 +186,6 @@ class _ChatImagePageState extends State<ChatImagePage> {
     required String title,
     required String grade,
     required String reason,
-    required List<String> levels,
-    required int selected,
   }) => Container(
     width: double.infinity,
     padding: const EdgeInsets.all(16),
@@ -193,31 +204,8 @@ class _ChatImagePageState extends State<ChatImagePage> {
           style: Theme.of(context).textTheme.titleLarge
               ?.copyWith(color: AppColors.primary),
         ),
-        const SizedBox(height: 12),
-        // Categorical grades, not a calibrated score or probability.
-        ExcludeSemantics(
-          child: Row(
-            children: List.generate(
-              levels.length,
-              (index) => Expanded(
-                child: Container(
-                  height: 8,
-                  margin: const EdgeInsets.only(right: 4),
-                  decoration: BoxDecoration(
-                    color: index == selected
-                        ? AppColors.primary
-                        : AppColors.primaryBorder,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
         const SizedBox(height: 8),
-        Text(levels.join(' · '), style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 12),
-        Text(reason),
+        Text(reason, style: const TextStyle(height: 1.5)),
       ],
     ),
   );
@@ -225,6 +213,7 @@ class _ChatImagePageState extends State<ChatImagePage> {
   @override
   Widget build(BuildContext context) {
     final result = _result;
+    final bytes = _bytes;
     return Scaffold(
       backgroundColor: AppColors.screenBackground,
       appBar: AppBar(title: const Text('Analisis foto')),
@@ -244,7 +233,6 @@ class _ChatImagePageState extends State<ChatImagePage> {
                   'Boo membantu menilai tingkat kekotoran dari satu foto. Ambil foto yang terang dan fokus.',
                 ),
                 const SizedBox(height: 20),
-                const SizedBox(height: 12),
                 Wrap(
                   spacing: 12,
                   children: [
@@ -262,19 +250,18 @@ class _ChatImagePageState extends State<ChatImagePage> {
                     ),
                   ],
                 ),
-                if (_bytes != null && !_busy) ...[
+                if (bytes != null && !_busy && result == null) ...[
                   const SizedBox(height: 16),
-                  Image.memory(
-                    _bytes!,
-                    height: 220,
-                    fit: BoxFit.contain,
-                    semanticLabel: 'Pratinjau foto untuk Boo',
-                    errorBuilder: (_, _, _) =>
-                        const Text('Pratinjau foto tidak dapat ditampilkan.'),
-                  ),
+                  _photoPreview(bytes, 'Pratinjau foto untuk Boo'),
                   const SizedBox(height: 16),
                   const Text(
-                    'Dengan mengetuk Kirim dan analisis, Anda setuju foto dikirim ke layanan analisis eksternal. Hindari wajah, dokumen, dan informasi pribadi. CleanGo tidak menyimpan foto di akun atau riwayat chat. Penyimpanan oleh penyedia mengikuti kebijakannya.',
+                    'Dengan mengetuk Kirim dan analisis, Anda setuju foto dikirim ke layanan analisis eksternal. Hindari wajah, dokumen, dan informasi pribadi.',
+                    style: TextStyle(height: 1.5),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'CleanGo tidak menyimpan foto di akun atau riwayat chat. Penyimpanan oleh penyedia mengikuti kebijakannya.',
+                    style: TextStyle(height: 1.5),
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
@@ -312,82 +299,64 @@ class _ChatImagePageState extends State<ChatImagePage> {
                   ),
                 if (result != null) ...[
                   const SizedBox(height: 20),
-                  Padding(
-                    padding: EdgeInsets.zero,
+                  Semantics(
+                    liveRegion: true,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Semantics(
-                          liveRegion: true,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (result.isTentative) ...[
-                                const Text('Perkiraan'),
-                                const SizedBox(height: 8),
-                              ],
-                              _assessmentCard(
-                                title: 'Kekotoran yang terlihat',
-                                grade: _grade(result),
-                                reason: result.cleanlinessReasonText,
-                                levels: const ['Ringan', 'Sedang', 'Berat'],
-                                selected: result.needsClarification
-                                    ? -1
-                                    : switch (result.analysis['cleanliness']) {
-                                        'light' => 0,
-                                        'moderate' => 1,
-                                        'heavy' => 2,
-                                        _ => -1,
-                                      },
-                              ),
-                              const SizedBox(height: 12),
-                              _assessmentCard(
-                                title: 'Kerapian',
-                                grade: result.isTidinessUnknown
-                                    ? 'Belum dapat dinilai'
-                                    : switch (result.analysis['tidiness']) {
-                                        'tidy' => 'Rapi',
-                                        'moderate' => 'Cukup tertata',
-                                        'cluttered' => 'Berantakan',
-                                        _ => 'Belum dapat dinilai',
-                                      },
-                                reason: result.tidinessReasonText,
-                                levels: const [
-                                  'Rapi',
-                                  'Cukup tertata',
-                                  'Berantakan',
-                                ],
-                                selected: result.isTidinessUnknown
-                                    ? -1
-                                    : switch (result.analysis['tidiness']) {
-                                        'tidy' => 0,
-                                        'moderate' => 1,
-                                        'cluttered' => 2,
-                                        _ => -1,
-                                      },
-                              ),
-                              const SizedBox(height: 16),
-                              Text(result.reply),
-                            ],
-                          ),
+                        Text(
+                          'Hasil analisis',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        if (result.needsClarification) ...[
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Ketidakpastian bukan berarti foto buruk. Coba sudut lebih dekat pada permukaan yang ingin dinilai.',
-                          ),
+                        if (result.isTentative) ...[
+                          const SizedBox(height: 4),
+                          const Text('Perkiraan'),
                         ],
+                        const SizedBox(height: 12),
+                        _assessmentCard(
+                          title: 'Kekotoran yang terlihat',
+                          grade: _grade(result),
+                          reason: result.cleanlinessReasonText,
+                        ),
+                        const SizedBox(height: 12),
+                        _assessmentCard(
+                          title: 'Kerapian',
+                          grade: result.isTidinessUnknown
+                              ? 'Belum dapat dinilai'
+                              : switch (result.analysis['tidiness']) {
+                                  'tidy' => 'Rapi',
+                                  'moderate' => 'Cukup tertata',
+                                  'cluttered' => 'Berantakan',
+                                  _ => 'Belum dapat dinilai',
+                                },
+                          reason: result.tidinessReasonText,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(result.reply, style: const TextStyle(height: 1.5)),
                       ],
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const Text(
-                    'Penilaian hanya berdasarkan bagian yang tampak di foto. Hasil dapat keliru; ini bukan pemeriksaan langsung dan tidak menentukan harga.',
-                  ),
+                  const Text('Hasil dapat keliru dan tidak menentukan harga.'),
+                  if (bytes != null) ...[
+                    const SizedBox(height: 20),
+                    Text(
+                      'Foto yang dianalisis',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    _photoPreview(bytes, 'Foto yang dianalisis oleh Boo'),
+                  ],
                 ],
                 const SizedBox(height: 16),
                 const Text(
-                  'Foto dan hasil hanya tersedia selama halaman ini terbuka. Salinan sementara dibersihkan semampunya; jika aplikasi berhenti mendadak, sebagian salinan bisa tertinggal di perangkat. Foto asli di galeri tidak dihapus.',
+                  'Foto dan hasil hanya tersedia selama halaman ini terbuka. Foto asli tetap ada di galeri.',
+                  style: TextStyle(height: 1.5),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Salinan sementara bisa tertinggal di perangkat jika aplikasi berhenti mendadak.',
+                  style: TextStyle(height: 1.5),
                 ),
               ],
             ),

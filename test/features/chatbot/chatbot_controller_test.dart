@@ -11,6 +11,7 @@ import 'fake_chat_history.dart';
 class FakeChatbot implements ChatbotGateway {
   Completer<String>? pending;
   List<ChatMessage> lastHistory = [];
+  String? lastMessage;
   bool closed = false;
   bool fail = false;
   @override
@@ -19,6 +20,7 @@ class FakeChatbot implements ChatbotGateway {
     List<ChatMessage> history, {
     List<String>? faqIds,
   }) async {
+    lastMessage = message;
     lastHistory = List.of(history);
     if (fail) throw Exception('offline');
     return ChatReply(
@@ -143,6 +145,57 @@ void main() {
       expect(await controller.sendMessage('   '), isFalse);
       expect(controller.messages, isEmpty);
     });
+    test(
+      'editing the latest turn replaces its answer and uses earlier context',
+      () async {
+        await controller.sendMessage('Tentang pesanan saya');
+        final first = controller.latestUserMessage!;
+        await controller.sendMessage('Kapan jadwalnya?');
+        final latest = controller.latestUserMessage!;
+        expect(await controller.editMessage(first, 'Ubah pesan lama'), isFalse);
+
+        repository.pending = Completer<String>()
+          ..complete('Informasi pembayaran');
+        expect(
+          await controller.editMessage(latest, 'Bagaimana pembayarannya?'),
+          isTrue,
+        );
+        expect(repository.lastMessage, 'Bagaimana pembayarannya?');
+        expect(repository.lastHistory.map((message) => message.content), [
+          'Tentang pesanan saya',
+          'Halo, saya Boo.',
+        ]);
+        expect(controller.messages.map((message) => message.content), [
+          'Tentang pesanan saya',
+          'Halo, saya Boo.',
+          'Bagaimana pembayarannya?',
+          'Informasi pembayaran',
+        ]);
+      },
+    );
+
+    test(
+      'retry replaces a failed reply without duplicating the question',
+      () async {
+        repository.fail = true;
+        await controller.sendMessage('Ada promo?');
+        final original = controller.latestUserMessage!;
+        expect(controller.messages.last.failed, isTrue);
+        controller.updateDraft('Draf lain');
+        repository.fail = false;
+        repository.pending = Completer<String>();
+        final retry = controller.retryMessage(original);
+        expect(await controller.retryMessage(original), isFalse);
+        repository.pending!.complete('Promo belum tersedia.');
+        expect(await retry, isTrue);
+        expect(repository.lastHistory, isEmpty);
+        expect(controller.hasMessage, isTrue);
+        expect(controller.messages.map((message) => message.content), [
+          'Ada promo?',
+          'Promo belum tersedia.',
+        ]);
+      },
+    );
     test('prevents duplicate submission while a reply is pending', () async {
       repository.pending = Completer<String>();
       final pending = controller.sendMessage('halo');

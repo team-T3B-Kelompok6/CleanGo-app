@@ -128,56 +128,66 @@ void main() {
       },
     );
   }
-  testWidgets(
-    'gallery preview needs confirmation, then clears bytes after result',
-    (tester) async {
-      final gateway = PendingAnalysis();
-      final bytes = photo();
-      final sources = <ImageSource>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ChatImagePage(
-            repository: gateway,
-            pickImage: (source) async {
-              sources.add(source);
-              return bytes;
-            },
-          ),
-        ),
-      );
-      await tester.tap(find.text('Galeri'));
-      await tester.pumpAndSettle();
-      expect(sources, [ImageSource.gallery]);
-      expect(gateway.sent, isNull);
-      expect(find.byType(Image), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('Kirim dan analisis'), 200);
-      await Scrollable.ensureVisible(
-        tester.element(find.text('Kirim dan analisis')),
-        alignment: 0.5,
-      );
-      await tester.pump();
-      await tester.tap(find.text('Kirim dan analisis'));
-      await tester.pump();
-      expect(find.text('Boo sedang menganalisis foto…'), findsOneWidget);
-      gateway.answer.complete(
-        const ImageAnalysis(
-          reply: 'Perlu dibersihkan.',
-          analysis: {
-            'cleanliness': 'moderate',
-            'tidiness': 'unknown',
-            'confidence': 'high',
-            'observations': 'Kotoran tampak pada foto.',
+  testWidgets('result shows the analyzed photo until the page closes', (
+    tester,
+  ) async {
+    final gateway = PendingAnalysis();
+    final bytes = photo();
+    final sources = <ImageSource>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatImagePage(
+          repository: gateway,
+          pickImage: (source) async {
+            sources.add(source);
+            return bytes;
           },
-          status: 'analyzed',
         ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Perlu dibersihkan.'), findsOneWidget);
-      expect(find.byType(Image), findsNothing);
-      expect(bytes.every((byte) => byte == 0), isTrue);
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    await tester.tap(find.text('Galeri'));
+    await tester.pumpAndSettle();
+    expect(sources, [ImageSource.gallery]);
+    expect(gateway.sent, isNull);
+    expect(find.byType(Image), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Kirim dan analisis'), 200);
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Kirim dan analisis')),
+      alignment: 0.5,
+    );
+    await tester.pump();
+    await tester.tap(find.text('Kirim dan analisis'));
+    await tester.pump();
+    expect(find.text('Boo sedang menganalisis foto…'), findsOneWidget);
+    gateway.answer.complete(
+      const ImageAnalysis(
+        reply: 'Perlu dibersihkan.',
+        analysis: {
+          'cleanliness': 'moderate',
+          'tidiness': 'unknown',
+          'confidence': 'high',
+          'observations': 'Kotoran tampak pada foto.',
+        },
+        status: 'analyzed',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Perlu dibersihkan.'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Foto yang dianalisis'), 180);
+    final resultPhoto = find.byWidgetPredicate(
+      (widget) =>
+          widget is Image &&
+          widget.semanticLabel == 'Foto yang dianalisis oleh Boo',
+    );
+    await tester.scrollUntilVisible(resultPhoto, 180);
+    final preview = tester.widget<Image>(resultPhoto);
+    expect((preview.image as MemoryImage).bytes, same(bytes));
+    expect(bytes.any((byte) => byte != 0), isTrue);
+    expect(find.text('Kirim dan analisis'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(bytes.every((byte) => byte == 0), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('cancel wipes image without sending', (tester) async {
     final gateway = PendingAnalysis();

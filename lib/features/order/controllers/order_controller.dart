@@ -39,7 +39,7 @@ class OrderController extends ChangeNotifier {
   final EtaRepository _etaRepository;
   final CustomerBookingApi? _bookingApi;
   bool _disposed = false;
-  bool _loadingBookings = false;
+  Future<void>? _bookingLoad;
   String? _cancellingPendingId;
   bool _reviewPhotoUploadFailed = false;
   String? reviewSubmissionError;
@@ -117,6 +117,14 @@ class OrderController extends ChangeNotifier {
     return _formatElapsed(elapsed.isNegative ? Duration.zero : elapsed);
   }
 
+  String workElapsedLabel({DateTime? now}) {
+    final started = _scheduledOrder.workStartedAt;
+    final currentTime = now ?? DateTime.now();
+    if (started == null || started.isAfter(currentTime))
+      return 'Belum tercatat';
+    return _formatElapsed(currentTime.difference(started));
+  }
+
   DateTime? get estimatedWorkCompletedAt {
     if (_activeStage != OrderStatusStage.sedangDikerjakan) return null;
     final started = _scheduledOrder.workStartedAt;
@@ -153,7 +161,7 @@ class OrderController extends ChangeNotifier {
     return 'Cleaner tiba pukul ${_scheduledOrder.estimatedArrivalTime}';
   }
 
-  String get etaDetail {
+  String? get etaDetail {
     if (_activeStage == OrderStatusStage.sedangDikerjakan) {
       final completed = estimatedWorkCompletedAt;
       if (completed == null) {
@@ -161,7 +169,7 @@ class OrderController extends ChangeNotifier {
       }
       return DateTime.now().isAfter(completed)
           ? 'Perkiraan waktu terlewati. Menunggu konfirmasi selesai dari cleaner.'
-          : 'Perkiraan dari waktu mulai dan durasi layanan. Selesai dikonfirmasi cleaner.';
+          : null;
     }
     if (isTravelStage &&
         _scheduledOrder.backendBookingId != null &&
@@ -177,11 +185,9 @@ class OrderController extends ChangeNotifier {
       return 'Pilih titik alamat pada peta agar ETA dapat dihitung.';
     }
     if (!isTravelStage) return 'Perjalanan menuju pelanggan telah selesai.';
-    final updatedAt = _scheduledOrder.etaUpdatedAt;
-    if (updatedAt == null) return 'Menunggu koordinat dan rute pertama.';
-    final time =
-        '${updatedAt.hour.toString().padLeft(2, '0')}:${updatedAt.minute.toString().padLeft(2, '0')}:${updatedAt.second.toString().padLeft(2, '0')}';
-    return '${_scheduledOrder.etaSource} · diperbarui $time';
+    return _scheduledOrder.etaUpdatedAt == null
+        ? 'Menunggu koordinat dan rute pertama.'
+        : null;
   }
 
   String get etaMinutesLabel {
@@ -242,6 +248,16 @@ class OrderController extends ChangeNotifier {
     _selected = order;
     notifyListeners();
     return true;
+  }
+
+  bool selectBooking(String bookingId) {
+    if (_scheduledOrder.backendBookingId == bookingId) return true;
+    for (final state in _orders.values) {
+      if (state.order.backendBookingId == bookingId) {
+        return selectScheduledOrder(state.order.orderNumber);
+      }
+    }
+    return false;
   }
 
   Future<void> refreshEta() async {
@@ -624,10 +640,12 @@ class OrderController extends ChangeNotifier {
   /// Loads the customer's bookings from the backend and replaces the demo data.
   /// Respons kosong membersihkan daftar aktif dan riwayat. Gagal saat muat awal
   /// biarkan kosong; gagal setelah muat sukses mempertahankan data backend.
-  Future<void> loadFromApi() async {
+  Future<void> loadFromApi() =>
+      _bookingLoad ??= _loadBookings().whenComplete(() => _bookingLoad = null);
+
+  Future<void> _loadBookings() async {
     final api = _bookingApi;
-    if (api == null || _disposed || _loadingBookings) return;
-    _loadingBookings = true;
+    if (api == null || _disposed) return;
     try {
       final bookings = await api.fetchBookings();
       if (_disposed) return;
@@ -715,8 +733,6 @@ class OrderController extends ChangeNotifier {
       notifyListeners();
     } catch (_) {
       // Keep the last successful response when the request fails.
-    } finally {
-      _loadingBookings = false;
     }
   }
 

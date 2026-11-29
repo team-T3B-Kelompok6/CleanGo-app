@@ -74,6 +74,7 @@ class _ChatbotPageState extends State<ChatbotPage> with WidgetsBindingObserver {
   }
 
   void _sendSuggestedQuestion(String question) {
+    if (_chatbotController.isSending) return;
     _messageController.text = question;
     _handleMessageChanged(question);
     unawaited(_sendMessage());
@@ -92,19 +93,75 @@ class _ChatbotPageState extends State<ChatbotPage> with WidgetsBindingObserver {
     }
     final pending = _chatbotController.sendMessage(message);
     _messageController.clear();
+    await _handleReply(pending);
+  }
+
+  Future<void> _handleReply(Future<bool> pending) async {
     _scrollToEnd();
-    await pending;
-    if (mounted) {
+    final sent = await pending;
+    if (mounted && sent) {
       _scrollToEnd();
       if (_chatbotController.messages.isNotEmpty &&
           _chatbotController.messages.last.failed) {
         AppNotice.show(
           context,
-          'Pesan belum berhasil dikirim. Silakan coba lagi.',
+          'Boo belum bisa menjawab. Ketuk Coba lagi untuk mengulang.',
           type: AppNoticeType.error,
         );
       }
     }
+  }
+
+  Future<void> _copyMessage(ChatMessage message) async {
+    await Clipboard.setData(ClipboardData(text: message.content));
+    if (mounted) AppNotice.show(context, 'Teks disalin.');
+  }
+
+  Future<void> _editMessage(ChatMessage message) async {
+    final formKey = GlobalKey<FormState>();
+    var draft = message.content;
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Edit pesan'),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            initialValue: message.content,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 5,
+            maxLength: 2000,
+            onChanged: (value) => draft = value.trim(),
+            validator: (value) => value == null || value.trim().isEmpty
+                ? 'Isi pesan terlebih dahulu.'
+                : null,
+            decoration: const InputDecoration(labelText: 'Pesan'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(dialogContext, draft);
+              }
+            },
+            child: const Text('Kirim ulang'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && edited != null) {
+      await _handleReply(_chatbotController.editMessage(message, edited));
+    }
+  }
+
+  void _retryMessage(ChatMessage message) {
+    unawaited(_handleReply(_chatbotController.retryMessage(message)));
   }
 
   void _scrollToEnd() {
@@ -147,6 +204,11 @@ class _ChatbotPageState extends State<ChatbotPage> with WidgetsBindingObserver {
                               controller: _scrollController,
                               messages: _chatbotController.messages,
                               isSending: _chatbotController.isSending,
+                              latestUserMessage:
+                                  _chatbotController.latestUserMessage,
+                              onCopy: _copyMessage,
+                              onEdit: _editMessage,
+                              onRetry: _retryMessage,
                             ),
                     ),
                     if (_chatbotController.faqNextPage != null)
@@ -387,11 +449,19 @@ class _MessageList extends StatelessWidget {
     required this.controller,
     required this.messages,
     required this.isSending,
+    required this.latestUserMessage,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onRetry,
   });
 
   final ScrollController controller;
   final List<ChatMessage> messages;
   final bool isSending;
+  final ChatMessage? latestUserMessage;
+  final ValueChanged<ChatMessage> onCopy;
+  final ValueChanged<ChatMessage> onEdit;
+  final ValueChanged<ChatMessage> onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -412,6 +482,15 @@ class _MessageList extends StatelessWidget {
           );
         }
         final message = messages[index];
+        final canEdit = !isSending && message == latestUserMessage;
+        final retryTarget =
+            !isSending &&
+                index > 0 &&
+                index == messages.length - 1 &&
+                !message.isUser &&
+                messages[index - 1] == latestUserMessage
+            ? latestUserMessage
+            : null;
         return Align(
           alignment: message.isUser
               ? Alignment.centerRight
@@ -420,33 +499,79 @@ class _MessageList extends StatelessWidget {
             constraints: BoxConstraints(
               maxWidth: MediaQuery.sizeOf(context).width * 0.76,
             ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: message.isUser
-                    ? AppColors.primaryAction
-                    : AppColors.slate100,
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(18),
-                  topRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(5),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 15,
-                  vertical: 11,
-                ),
-                child: Text(
-                  message.content,
-                  style: TextStyle(
-                    color: message.isUser ? Colors.white : AppColors.slate900,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    height: 1.45,
+            child: Column(
+              crossAxisAlignment: message.isUser
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: message.isUser
+                        ? AppColors.primaryAction
+                        : AppColors.slate100,
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      topRight: Radius.circular(18),
+                      bottomLeft: Radius.circular(18),
+                      bottomRight: Radius.circular(5),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 11,
+                    ),
+                    child: Text(
+                      message.content,
+                      style: TextStyle(
+                        color: message.isUser
+                            ? Colors.white
+                            : AppColors.slate900,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        height: 1.45,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+                Wrap(
+                  alignment: message.isUser
+                      ? WrapAlignment.end
+                      : WrapAlignment.start,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: 'Salin teks',
+                      icon: const Icon(Icons.content_copy),
+                      iconSize: 18,
+                      color: AppColors.slate600,
+                      onPressed: () => onCopy(message),
+                    ),
+                    if (canEdit)
+                      IconButton(
+                        tooltip: 'Edit pesan',
+                        icon: const Icon(Icons.edit),
+                        iconSize: 18,
+                        color: AppColors.slate600,
+                        onPressed: () => onEdit(message),
+                      ),
+                    if (retryTarget != null && message.failed)
+                      TextButton.icon(
+                        onPressed: () => onRetry(retryTarget),
+                        icon: const Icon(Icons.loop, size: 18),
+                        label: const Text('Coba lagi'),
+                      )
+                    else if (retryTarget != null)
+                      IconButton(
+                        tooltip: 'Coba lagi',
+                        icon: const Icon(Icons.loop),
+                        iconSize: 18,
+                        color: AppColors.slate600,
+                        onPressed: () => onRetry(retryTarget),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
         );

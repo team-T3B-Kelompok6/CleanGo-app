@@ -2,6 +2,7 @@ import '../../address/controllers/address_controller.dart';
 import '../../booking/data/customer_booking_api.dart';
 import '../../booking/controllers/booking_controller.dart';
 import '../../order/controllers/order_controller.dart';
+import '../../order/domain/models/order_model.dart';
 import '../domain/models/payment_method_model.dart';
 
 class PaymentFlowController {
@@ -29,7 +30,8 @@ class PaymentFlowController {
   /// Backend slot rules use Asia/Jakarta (UTC+7, no daylight saving).
   static bool isServiceToday(String date, {DateTime? now}) {
     final today = (now ?? DateTime.now()).toUtc().add(const Duration(hours: 7));
-    return date == '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    return date ==
+        '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
   }
 
   /// Null means payment is not yet confirmed by the server.
@@ -89,11 +91,10 @@ class PaymentFlowController {
       int.tryParse(selectedTimeParts.first) ?? 8,
       int.tryParse(selectedTimeParts.last) ?? 0,
     );
-    final currentTime = now ?? DateTime.now();
-    final isSameDay =
-        scheduledAt.year == currentTime.year &&
-        scheduledAt.month == currentTime.month &&
-        scheduledAt.day == currentTime.day;
+    var isSameDay = isServiceToday(
+      scheduledAt.toIso8601String().split('T').first,
+      now: now,
+    );
 
     if (_bookingId == null) {
       final created = await booking.createBookingOnServer();
@@ -104,7 +105,9 @@ class PaymentFlowController {
       _bookingId = created.id;
     }
     final CreatedBooking serverBooking;
-    if (checkStatus && method.type != PaymentMethodType.cash) {
+    if ((checkStatus && method.type != PaymentMethodType.cash) ||
+        payment?.booking.paymentStatus == 'paid' ||
+        (method.type == PaymentMethodType.cash && payment != null)) {
       serverBooking = await booking.fetchBooking(_bookingId!);
       if (payment != null) {
         payment = BookingPayment(
@@ -125,10 +128,19 @@ class PaymentFlowController {
         serverBooking.paymentStatus != 'paid') {
       return null;
     }
-    await booking.clearDraft();
     if (orders.usesServerBookings) {
       await orders.loadFromApi();
-    } else {
+      if (!orders.selectBooking(serverBooking.id) ||
+          orders.scheduledOrder.stage == OrderStatusStage.selesai) {
+        throw StateError(
+          'Pesanan belum dapat ditampilkan. Buka halaman Pesanan untuk memeriksa; jangan bayar ulang.',
+        );
+      }
+      final date = serverBooking.date;
+      if (date != null) isSameDay = isServiceToday(date, now: now);
+    }
+    await booking.clearDraft();
+    if (!orders.usesServerBookings) {
       orders.createOrderFromBooking(
         serviceDurationMinutes: booking.service?.durationMinutes,
         serviceName: booking.service?.title ?? '',

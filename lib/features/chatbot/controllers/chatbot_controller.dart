@@ -30,6 +30,9 @@ class ChatbotController extends ChangeNotifier {
   List<FaqChoice> _faqChoices = const [];
   int? _faqNextPage;
   DateTime? _faqExpiresAt;
+  ChatMessage? _lastRequest;
+  List<String>? _lastRequestFaqIds;
+  DateTime? _lastRequestFaqExpiresAt;
 
   bool get _hasFaqMenu => _faqExpiresAt?.isAfter(_now()) ?? false;
   int? get faqNextPage => _hasFaqMenu ? _faqNextPage : null;
@@ -45,6 +48,13 @@ class ChatbotController extends ChangeNotifier {
   bool get isSending => _isSending;
   bool get historyUnavailable => _historyUnavailable;
   Future<List<ChatSuggestion>> loadSuggestions() => _repository.suggestions();
+
+  ChatMessage? get latestUserMessage {
+    for (final message in _messages.reversed) {
+      if (message.isUser) return message;
+    }
+    return null;
+  }
 
   Future<void> restoreHistory() => _initialization ??= _restoreHistory();
 
@@ -104,7 +114,15 @@ class ChatbotController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> sendMessage(String value) async {
+  Future<bool> sendMessage(String value) => _send(value);
+
+  Future<bool> editMessage(ChatMessage original, String value) =>
+      _send(value, replace: original);
+
+  Future<bool> retryMessage(ChatMessage original) =>
+      _send(original.content, replace: original);
+
+  Future<bool> _send(String value, {ChatMessage? replace}) async {
     final message = value.trim();
     if (message.isEmpty || _isSending || _disposed) return false;
     if (message.length > 2000) return false;
@@ -114,22 +132,48 @@ class ChatbotController extends ChangeNotifier {
     if (_disposed) return false;
     await expireHistory();
     if (_disposed) return false;
+    if (replace != null && replace != latestUserMessage) {
+      _isSending = false;
+      notifyListeners();
+      return false;
+    }
+
     final numeric = RegExp(r'^-?\d+(?:\.\d+)?$').hasMatch(message);
-    final faqIds = numeric && _hasFaqMenu
-        ? _faqChoices.map((choice) => choice.id).toList()
-        : null;
+    final previousMenuIsCurrent =
+        replace != null &&
+        replace == _lastRequest &&
+        (_lastRequestFaqExpiresAt?.isAfter(_now()) ?? false);
+    final faqIds = !numeric
+        ? null
+        : replace != null
+        ? (previousMenuIsCurrent ? _lastRequestFaqIds : null)
+        : (_hasFaqMenu
+              ? _faqChoices.map((choice) => choice.id).toList()
+              : null);
+    final faqExpiry = previousMenuIsCurrent
+        ? _lastRequestFaqExpiresAt
+        : _faqExpiresAt;
     final selected = int.tryParse(message);
     final validSelection =
         faqIds != null &&
         selected != null &&
         selected > 0 &&
         selected <= faqIds.length;
+    if (replace != null) {
+      _messages.removeRange(_messages.indexOf(replace), _messages.length);
+    }
     if (faqIds == null || validSelection) _clearFaqMenu();
     final history = List<ChatMessage>.of(_messages);
-    _messages.add(
-      ChatMessage(content: message, isUser: true, createdAt: _now()),
+    final userMessage = ChatMessage(
+      content: message,
+      isUser: true,
+      createdAt: _now(),
     );
-    _hasMessage = false;
+    _messages.add(userMessage);
+    _lastRequest = userMessage;
+    _lastRequestFaqIds = faqIds;
+    _lastRequestFaqExpiresAt = faqIds == null ? null : faqExpiry;
+    if (replace == null) _hasMessage = false;
     notifyListeners();
     try {
       await _saveHistory();

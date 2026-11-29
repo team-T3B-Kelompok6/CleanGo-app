@@ -7,6 +7,7 @@ import 'package:cleango_app/features/chatbot/data/chatbot_repository.dart';
 import 'package:cleango_app/features/chatbot/models/chat_message.dart';
 import 'package:cleango_app/features/chatbot/pages/chatbot_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -42,6 +43,63 @@ class GuestTokens implements TokenStorage {
 }
 
 void main() {
+  testWidgets(
+    'message icons copy Boo text, retry, and send an edited message',
+    (tester) async {
+      final repository = PendingChat()..answer.complete('Halo dari Boo.');
+      final store = FakeChatHistory();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatbotPage(
+            repository: repository,
+            history: store,
+            initialMessage: 'Pesan pertama',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.content_copy), findsNWidgets(2));
+      await tester.tap(find.byTooltip('Salin teks').last);
+      await tester.pumpAndSettle();
+      expect(copied, 'Halo dari Boo.');
+
+      await tester.tap(find.byTooltip('Coba lagi'));
+      await tester.pumpAndSettle();
+      expect(repository.questions, ['Pesan pertama', 'Pesan pertama']);
+      expect(store.saved, hasLength(2));
+
+      await tester.tap(find.byTooltip('Edit pesan'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Pesan'),
+        'Pesan baru',
+      );
+      await tester.tap(find.text('Kirim ulang'));
+      await tester.pumpAndSettle();
+      expect(repository.questions, [
+        'Pesan pertama',
+        'Pesan pertama',
+        'Pesan baru',
+      ]);
+      expect(store.saved.map((message) => message.content), [
+        'Pesan baru',
+        'Halo dari Boo.',
+      ]);
+    },
+  );
   testWidgets(
     'FAQ chip opens menu, numeric input sends displayed IDs, next page replaces menu',
     (tester) async {

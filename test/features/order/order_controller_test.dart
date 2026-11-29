@@ -53,13 +53,26 @@ void main() {
         serviceDurationMinutes: 120,
       );
       expect(tracking.estimatedWorkCompletedAt, isNull);
+      expect(tracking.workElapsedLabel(), 'Belum tercatat');
       tracking.setStage(OrderStatusStage.sedangDikerjakan);
       final start = tracking.scheduledOrder.workStartedAt!;
+      expect(tracking.workElapsedLabel(now: start), '00:00:00');
+      expect(
+        tracking.workElapsedLabel(
+          now: start.add(const Duration(minutes: 3, seconds: 42)),
+        ),
+        '00:03:42',
+      );
+      expect(
+        tracking.workElapsedLabel(now: start.subtract(const Duration(seconds: 1))),
+        'Belum tercatat',
+      );
       expect(
         tracking.estimatedWorkCompletedAt,
         start.add(const Duration(minutes: 120)),
       );
       expect(tracking.etaCardTitle, 'Perkiraan Selesai');
+      expect(tracking.etaDetail, isNull);
       expect(
         tracking.stageTimeLabel(OrderStatusStage.selesai),
         startsWith('Estimasi'),

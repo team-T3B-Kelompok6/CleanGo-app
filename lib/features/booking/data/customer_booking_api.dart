@@ -22,6 +22,7 @@ class CreatedBooking {
     required this.status,
     required this.totalAmount,
     this.paymentStatus,
+    this.date,
   });
 
   final String id;
@@ -29,6 +30,7 @@ class CreatedBooking {
   final String status;
   final int totalAmount;
   final String? paymentStatus;
+  final String? date;
 
   static CreatedBooking fromJson(Map<String, dynamic> json) => CreatedBooking(
     id: '${json['id'] ?? ''}',
@@ -36,6 +38,7 @@ class CreatedBooking {
     status: json['status'] as String? ?? '',
     totalAmount: (json['totalAmount'] as num?)?.toInt() ?? 0,
     paymentStatus: json['paymentStatus'] as String?,
+    date: json['date'] as String?,
   );
 }
 

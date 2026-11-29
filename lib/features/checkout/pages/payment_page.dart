@@ -196,7 +196,10 @@ class _PaymentPageState extends State<PaymentPage> {
       if (isSameDay == null) {
         final payment = _paymentFlowController.payment;
         if (checkStatus) {
-          AppNotice.show(context, 'Pembayaran belum diterima. Cek kembali; jangan bayar ulang.');
+          AppNotice.show(
+            context,
+            'Pembayaran belum diterima. Cek kembali; jangan bayar ulang.',
+          );
         }
         if (!checkStatus && !_isCash && payment?.checkoutUrl != null) {
           final uri = PaymentFlowController.checkoutUri(payment!.checkoutUrl);
@@ -207,7 +210,10 @@ class _PaymentPageState extends State<PaymentPage> {
             MaterialPageRoute<void>(
               builder: (qrisContext) => MidtransCheckoutPage(
                 checkoutUri: uri,
-                onCheckStatus: () => completeBookingPayment(qrisContext, _paymentFlowController.bookingId!),
+                onCheckStatus: () => completeBookingPayment(
+                  qrisContext,
+                  _paymentFlowController.bookingId!,
+                ),
               ),
             ),
           );
@@ -238,10 +244,13 @@ class _PaymentPageState extends State<PaymentPage> {
   }
 
   void _navigateToOrders(BuildContext context, bool isSameDay) {
+    final bookingId = context.read<OrderController>().usesServerBookings
+        ? _paymentFlowController.bookingId
+        : null;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         builder: (_) => isSameDay
-            ? const OrderStatusPage(openedAfterPayment: true)
+            ? OrderStatusPage(openedAfterPayment: true, bookingId: bookingId)
             : const OrdersPage(initialTab: OrdersTab.scheduled),
       ),
       (route) => route.isFirst,
@@ -345,9 +354,8 @@ class _CashInstructionCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   'Bayar Tunai di Tempat',
-                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
             ],

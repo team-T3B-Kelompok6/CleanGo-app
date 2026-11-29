@@ -19,9 +19,14 @@ import 'orders_page.dart';
 import 'review_rating_page.dart';
 
 class OrderStatusPage extends StatefulWidget {
-  const OrderStatusPage({this.openedAfterPayment = false, super.key});
+  const OrderStatusPage({
+    this.openedAfterPayment = false,
+    this.bookingId,
+    super.key,
+  });
 
   final bool openedAfterPayment;
+  final String? bookingId;
 
   @override
   State<OrderStatusPage> createState() => _OrderStatusPageState();
@@ -32,7 +37,8 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
   double _sheetSize = 0.56;
-  Timer? _trackingTimer;
+  String? _trackedBookingId;
+  bool _refreshing = false;
   Timer? _statusTimer;
   Timer? _elapsedTimer;
 
@@ -40,41 +46,44 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
   void initState() {
     super.initState();
     _sheetController.addListener(_syncMapControlsWithSheet);
-    unawaited(_loadInitialTracking());
-    _statusTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (!mounted ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-        return;
-      }
-      unawaited(context.read<OrderController>().loadFromApi());
+    _trackedBookingId =
+        widget.bookingId ??
+        context.read<OrderController>().scheduledOrder.backendBookingId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshTracking());
     });
-    _trackingTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (!mounted ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-        return;
-      }
-      final controller = context.read<OrderController>();
-      if (controller.scheduledOrder.backendBookingId != null &&
-          !controller.etaLoading &&
-          controller.canRefreshBackendEta) {
-        unawaited(controller.refreshEta());
-      }
+    _statusTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(_refreshTracking());
     });
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (!_isVisible) return;
+      final controller = context.read<OrderController>();
+      if (!controller.isTravelStage &&
+          controller.currentStage != OrderStatusStage.sedangDikerjakan) {
         return;
       }
-      // Hanya repaint label durasi; polling ETA/status tidak diubah.
-      if (!context.read<OrderController>().isTravelStage) return;
       setState(() {});
     });
   }
 
-  Future<void> _loadInitialTracking() async {
+  bool get _isVisible =>
+      mounted &&
+      (ModalRoute.of(context)?.isCurrent ?? true) &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  Future<void> _refreshTracking() async {
+    if (!_isVisible || _refreshing) return;
+    _refreshing = true;
     final controller = context.read<OrderController>();
-    await controller.loadFromApi();
-    if (mounted) await controller.refreshEta();
+    try {
+      await controller.loadFromApi();
+      if (!_isVisible) return;
+      final bookingId = _trackedBookingId;
+      if (bookingId != null && !controller.selectBooking(bookingId)) return;
+      if (!controller.etaLoading) await controller.refreshEta();
+    } finally {
+      _refreshing = false;
+    }
   }
 
   void _syncMapControlsWithSheet() {
@@ -86,7 +95,6 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
 
   @override
   void dispose() {
-    _trackingTimer?.cancel();
     _statusTimer?.cancel();
     _elapsedTimer?.cancel();
     _sheetController.removeListener(_syncMapControlsWithSheet);
@@ -172,6 +180,13 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
   Widget build(BuildContext context) {
     final orderController = context.watch<OrderController>();
     final order = orderController.scheduledOrder;
+    if (_trackedBookingId != null &&
+        order.backendBookingId != _trackedBookingId) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Status Pesanan')),
+        body: const Center(child: Text('Status pesanan belum dapat dimuat.')),
+      );
+    }
     final currentStage = orderController.currentStage;
     final isFinished = currentStage == OrderStatusStage.selesai;
 
@@ -517,6 +532,9 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
   }
 
   Widget _buildEstimatedArrivalCard(OrderController controller) {
+    final isWorking =
+        controller.currentStage == OrderStatusStage.sedangDikerjakan;
+    final detail = controller.etaDetail;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -570,18 +588,20 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  controller.etaDetail,
-                  style: TextStyle(
-                    color: controller.etaError == null
-                        ? const Color(0xFF64748B)
-                        : const Color(0xFFB45309),
-                    fontFamily: 'Inter',
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w500,
+                if (detail != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    detail,
+                    style: TextStyle(
+                      color: controller.etaError == null
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFFB45309),
+                      fontFamily: 'Inter',
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
-                ),
+                ],
                 const SizedBox(height: 6),
                 Row(
                   children: [
@@ -593,7 +613,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
-                        'Durasi perjalanan',
+                        isWorking ? 'Durasi pengerjaan' : 'Durasi perjalanan',
                         style: const TextStyle(
                           color: Color(0xFF64748B),
                           fontFamily: 'Inter',
@@ -603,7 +623,9 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                       ),
                     ),
                     Text(
-                      controller.travelElapsedLabel,
+                      isWorking
+                          ? controller.workElapsedLabel()
+                          : controller.travelElapsedLabel,
                       style: const TextStyle(
                         color: Color(0xFF0F172A),
                         fontFamily: 'Inter',
@@ -617,41 +639,22 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
             ),
           ),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE6FAF7),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFCCFBF1)),
-                ),
-                child: Text(
-                  controller.etaMinutesLabel,
-                  style: const TextStyle(
-                    color: Color(0xFF00685F),
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE6FAF7),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFCCFBF1)),
+            ),
+            child: Text(
+              controller.etaMinutesLabel,
+              style: const TextStyle(
+                color: Color(0xFF00685F),
+                fontFamily: 'Inter',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
               ),
-              IconButton(
-                tooltip: 'Perbarui ETA',
-                visualDensity: VisualDensity.compact,
-                onPressed: controller.etaLoading || !controller.canCalculateEta
-                    ? null
-                    : controller.refreshEta,
-                icon: const Icon(
-                  Icons.refresh_rounded,
-                  color: Color(0xFF00685F),
-                ),
-              ),
-            ],
+            ),
           ),
         ],
       ),

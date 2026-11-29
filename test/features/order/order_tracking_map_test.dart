@@ -92,6 +92,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('animates only between GPS fixes of the same order', (
+    tester,
+  ) async {
+    final original = order(cleaner: true);
+    await showMap(tester, original);
+    double markerLatitude() => tester
+        .widget<MarkerLayer>(find.byType(MarkerLayer))
+        .markers
+        .last
+        .point
+        .latitude;
+
+    expect(markerLatitude(), original.cleanerLatitude);
+    await showMap(tester, original.copyWith(cleanerLatitude: -7.96));
+    await tester.pump(const Duration(milliseconds: 375));
+    expect(markerLatitude(), closeTo(-7.97, 0.00001));
+    await tester.pump(const Duration(milliseconds: 375));
+    expect(markerLatitude(), -7.96);
+
+    await showMap(tester, original.copyWith(orderNumber: '#other'));
+    expect(markerLatitude(), original.cleanerLatitude);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'initial and recentered camera contains distant GPS and destination',
     (tester) async {

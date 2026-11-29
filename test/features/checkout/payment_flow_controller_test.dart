@@ -8,13 +8,27 @@ import 'package:cleango_app/features/checkout/controllers/payment_flow_controlle
 import 'package:cleango_app/features/checkout/domain/models/payment_method_model.dart';
 import 'package:cleango_app/features/order/controllers/order_controller.dart';
 import 'package:cleango_app/features/order/domain/models/order_model.dart';
+
 import '../../fixtures/demo_services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('service-day routing uses the operational Jakarta date', () {
-    expect(PaymentFlowController.isServiceToday('2030-01-02', now: DateTime.utc(2030, 1, 1, 18)), isTrue);
-    expect(PaymentFlowController.isServiceToday('2030-01-03', now: DateTime.utc(2030, 1, 1, 18)), isFalse);
+    expect(
+      PaymentFlowController.isServiceToday(
+        '2030-01-02',
+        now: DateTime.utc(2030, 1, 1, 18),
+      ),
+      isTrue,
+    );
+    expect(
+      PaymentFlowController.isServiceToday(
+        '2030-01-03',
+        now: DateTime.utc(2030, 1, 1, 18),
+      ),
+      isFalse,
+    );
   });
 
   test('only exposes QRIS and cash payment methods', () {
@@ -100,6 +114,47 @@ void main() {
       await booking.createBookingOnServer();
       expect(api.createdCount, 2);
     });
+
+    test(
+      'server checkout selects the new booking instead of the completed one',
+      () async {
+        orders.dispose();
+        orders = OrderController(bookingApi: api);
+        CustomerBookingSummary summary(String id, String status) =>
+            CustomerBookingSummary.fromJson({
+              'id': id,
+              'code': 'CG-$id',
+              'date': '2030-01-03',
+              'time': '10:00',
+              'status': status,
+              'paymentMethod': 'cash',
+              'paymentStatus': 'pending',
+            });
+        api.serverOrders = [summary('41', 'completed')];
+        await orders.loadFromApi();
+        expect(orders.scheduledOrder.backendBookingId, '41');
+        api.serverOrders = [
+          summary('42', 'confirmed'),
+          summary('41', 'completed'),
+        ];
+        final isSameDay = await controller.createOrder(
+          booking: booking,
+          addresses: addresses,
+          orders: orders,
+          method: paymentMethodByType(PaymentMethodType.cash),
+          totalPayment: 'Rp155.000',
+          servicePrice: 150000,
+          platformFee: 5000,
+          discountAmount: 0,
+          now: DateTime.utc(2030, 1, 2, 18),
+        );
+        expect(isSameDay, isTrue);
+        expect(orders.scheduledOrder.backendBookingId, '42');
+        expect(orders.currentStage, OrderStatusStage.dikonfirmasi);
+        expect(orders.historyOrders.single.orderId, '#CG-41');
+        expect(api.paidCalls, 1);
+      },
+    );
 
     test(
       'Back then reopen and timeout retry reuse booking across routes',
@@ -415,6 +470,10 @@ class _BookingApi extends CustomerBookingApi {
   String status = 'paid';
   bool timeoutPayment = false;
   String? lastPromoCode;
+  List<CustomerBookingSummary> serverOrders = [];
+
+  @override
+  Future<List<CustomerBookingSummary>> fetchBookings() async => serverOrders;
 
   @override
   Future<List<BookingSlotInfo>> availability({

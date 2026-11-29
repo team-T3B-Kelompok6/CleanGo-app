@@ -4,6 +4,7 @@ import 'package:cleango_app/features/booking/data/customer_booking_api.dart';
 import 'package:cleango_app/features/checkout/controllers/payment_flow_controller.dart';
 import 'package:cleango_app/features/checkout/pages/complete_booking_payment.dart';
 import 'package:cleango_app/features/order/controllers/order_controller.dart';
+import 'package:cleango_app/features/order/data/eta_repository.dart';
 import 'package:cleango_app/features/order/pages/order_status_page.dart';
 import 'package:cleango_app/features/order/pages/orders_page.dart';
 import 'package:flutter/material.dart';
@@ -38,7 +39,62 @@ class _FakeApi extends CustomerBookingApi {
   Future<List<CustomerBookingSummary>> fetchBookings() async => list;
 }
 
+class _TrackingApi extends EtaRepository {
+  final bookingIds = <String>[];
+
+  @override
+  Future<EtaEstimate> calculateForBooking(String bookingId) async {
+    bookingIds.add(bookingId);
+    return EtaEstimate(
+      distanceMeters: 0,
+      baselineEtaSeconds: 0,
+      etaSeconds: 0,
+      etaMinutes: 0,
+      source: '',
+      modelVersion: null,
+      updatedAt: DateTime.now(),
+      path: const [],
+      routeStatus: 'waiting',
+    );
+  }
+}
+
 void main() {
+  testWidgets('polls tracking every ten seconds for the opened booking only', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final api = _FakeApi();
+    final tracking = _TrackingApi();
+    final orders = OrderController(bookingApi: api, etaRepository: tracking);
+    addTearDown(orders.dispose);
+    api.list = [
+      for (final id in ['77', '88'])
+        CustomerBookingSummary.fromJson({
+          'id': id,
+          'code': 'CG-$id',
+          'status': 'en_route',
+          'paymentMethod': 'qris',
+          'paymentStatus': 'paid',
+        }),
+    ];
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: orders,
+        child: const MaterialApp(home: OrderStatusPage(bookingId: '77')),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('Perbarui ETA'), findsNothing);
+    expect(tracking.bookingIds, ['77']);
+    await tester.pump(const Duration(seconds: 9));
+    expect(tracking.bookingIds, ['77']);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tracking.bookingIds, ['77', '77']);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 10));
+    expect(tracking.bookingIds, ['77', '77']);
+  });
+
   test('service day follows WIB across UTC midnight', () {
     expect(PaymentFlowController.isServiceToday('2030-01-02', now: DateTime.utc(2030, 1, 1, 18)), isTrue);
     expect(PaymentFlowController.isServiceToday('2030-01-03', now: DateTime.utc(2030, 1, 1, 18)), isFalse);

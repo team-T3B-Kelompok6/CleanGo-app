@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../../../shared/widgets/app_update_button.dart';
+
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -245,6 +248,7 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                           const SizedBox(height: 24),
                           AuthSocialButtons(onGoogleTap: _handleGoogleLogin),
+                          const AppUpdateButton(),
                         ],
                       ),
                     ),
@@ -284,7 +288,16 @@ class _LoginPageState extends State<LoginPage> {
         expiresInSeconds: result.expiresIn,
       );
       try {
-        if (mounted) await context.read<ProfileController>().loadFromApi();
+        if (mounted) {
+          final profile = context.read<ProfileController>();
+          profile.restoreSignedInProfile(
+            id: result.user.id,
+            name: result.user.name,
+            email: result.user.email,
+            phone: result.user.phone,
+          );
+          await profile.loadFromApi();
+        }
       } catch (_) {}
       try {
         if (mounted) {
@@ -365,7 +378,16 @@ class _LoginPageState extends State<LoginPage> {
         expiresInSeconds: result.expiresIn,
       );
       try {
-        if (mounted) await context.read<ProfileController>().loadFromApi();
+        if (mounted) {
+          final profile = context.read<ProfileController>();
+          profile.restoreSignedInProfile(
+            id: result.user.id,
+            name: result.user.name,
+            email: result.user.email,
+            phone: result.user.phone,
+          );
+          await profile.loadFromApi();
+        }
       } catch (_) {}
       try {
         if (mounted) {

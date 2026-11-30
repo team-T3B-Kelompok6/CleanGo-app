@@ -7,6 +7,7 @@ import '../../../core/camera_access.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/app_camera_preview.dart';
 import '../../../shared/widgets/app_notice.dart';
+import '../../../shared/widgets/photo_crop.dart';
 import '../../../shared/widgets/user_avatar.dart';
 import '../controllers/personal_data_form_controller.dart';
 import '../controllers/profile_controller.dart';
@@ -23,7 +24,6 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
   final _formKey = GlobalKey<FormState>();
   bool _hasSubmitted = false;
   Uint8List? _pendingAvatarBytes;
-  String? _pendingAvatarType;
 
   late final PersonalDataFormController _personalDataForm;
   final FocusNode _phoneFocusNode = FocusNode();
@@ -161,16 +161,7 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
     if (picked == null) return;
     final bytes = await picked.readAsBytes();
     if (!mounted) return;
-    if (bytes.length > 2 * 1024 * 1024) {
-      AppNotice.show(
-        context,
-        'Ukuran foto maksimal 2 MB.',
-        type: AppNoticeType.error,
-      );
-      return;
-    }
-    final type = _imageType(picked);
-    if (type == null) {
+    if (_imageType(picked) == null) {
       AppNotice.show(
         context,
         'Format foto harus JPEG, PNG, atau WebP.',
@@ -178,22 +169,24 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
       );
       return;
     }
-    setState(() {
-      _pendingAvatarBytes = bytes;
-      _pendingAvatarType = type;
-    });
+    try {
+      final cropped = await showPhotoCrop(context, bytes);
+      if (!mounted || cropped == null) return;
+      setState(() => _pendingAvatarBytes = cropped);
+    } catch (_) {
+      if (!mounted) return;
+      AppNotice.show(context, 'Foto gagal dibuka.', type: AppNoticeType.error);
+    }
   }
 
   void _showCameraError(String code) {
-    AppNotice.show(
-      context,
-      switch (code) {
-        'camera_access_denied' => 'Akses kamera ditolak. Aktifkan di pengaturan aplikasi.',
-        'image_source_not_available' => 'Kamera tidak tersedia pada perangkat ini.',
-        _ => 'Gagal mengambil foto. Coba lagi.',
-      },
-      type: AppNoticeType.error,
-    );
+    AppNotice.show(context, switch (code) {
+      'camera_access_denied' =>
+        'Akses kamera ditolak. Aktifkan di pengaturan aplikasi.',
+      'image_source_not_available' =>
+        'Kamera tidak tersedia pada perangkat ini.',
+      _ => 'Gagal mengambil foto. Coba lagi.',
+    }, type: AppNoticeType.error);
   }
 
   String? _imageType(XFile file) {
@@ -253,7 +246,7 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
     if (pendingBytes != null) {
       final uploaded = await profileController.uploadProfilePhotoRemote(
         bytes: pendingBytes,
-        contentType: _pendingAvatarType ?? 'image/jpeg',
+        contentType: 'image/png',
       );
       if (!mounted) return;
       if (!uploaded) {

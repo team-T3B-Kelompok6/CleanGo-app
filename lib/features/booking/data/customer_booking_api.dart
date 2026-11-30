@@ -353,8 +353,10 @@ class CustomerBookingSummary {
     this.recipientName = '',
     this.recipientPhone = '',
     this.landmark = '',
-    this.cleanerName = '',
-    this.cleanerCompletedBookings,
+  this.cleanerName = '',
+  this.cleanerPhone = '',
+  this.cleanerPhotoUrl = '',
+  this.cleanerCompletedBookings,
     this.paymentStatus,
     this.paymentMethod = '',
     this.checkoutUrl,
@@ -390,6 +392,8 @@ class CustomerBookingSummary {
   final String recipientPhone;
   final String landmark;
   final String cleanerName;
+  final String cleanerPhone;
+  final String cleanerPhotoUrl;
   final int? cleanerCompletedBookings;
   final String? paymentStatus;
   final String paymentMethod;
@@ -446,6 +450,8 @@ class CustomerBookingSummary {
       recipientPhone: json['recipientPhone'] as String? ?? '',
       landmark: json['landmark'] as String? ?? '',
       cleanerName: json['cleanerName'] as String? ?? '',
+      cleanerPhone: json['cleanerPhone'] as String? ?? '',
+      cleanerPhotoUrl: json['cleanerPhotoUrl'] as String? ?? '',
       cleanerCompletedBookings: (json['cleanerCompletedBookings'] as num?)
           ?.toInt(),
       paymentStatus: json['paymentStatus'] as String?,

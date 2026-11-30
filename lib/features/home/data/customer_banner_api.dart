@@ -30,12 +30,5 @@ class CustomerBannerApi {
   }
 
   /// Public so it can be unit tested. Bundled `assets/...` stay as-is.
-  static String resolveImageUrl(String? raw) {
-    final value = raw?.trim() ?? '';
-    if (value.isEmpty) return '';
-    if (value.startsWith('assets/')) return value;
-    if (value.startsWith('http://') || value.startsWith('https://')) return value;
-    if (value.startsWith('/')) return '${ApiConfig.baseUrl}$value';
-    return '';
-  }
+  static String resolveImageUrl(String? raw) => ApiConfig.mediaUrl(raw) ?? '';
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../domain/models/service_model.dart';
 import '../data/service_icon_catalog.dart';
 import 'service_icon.dart';
@@ -14,6 +15,14 @@ class ServiceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final description = service.description.trim().replaceAll(
+      RegExp(r'\s+'),
+      ' ',
+    );
+    final firstPeriod = description.indexOf('.');
+    final preview = firstPeriod < 0
+        ? description
+        : description.substring(0, firstPeriod + 1);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -53,7 +62,9 @@ class ServiceCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      service.description,
+                      preview,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: AppColors.slate600,
                         fontSize: 12,
@@ -133,6 +144,24 @@ class _ServiceVisual extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final fallbackPath = ServiceIconCatalog.forCategory(service.category);
+    final categoryVisual = DecoratedBox(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF0FDFA), Color(0xFFDDF7F2)],
+        ),
+      ),
+      child: Center(
+        child: ServiceIcon(
+          path: service.iconPath ?? fallbackPath,
+          size: 36,
+          fallbackPath: fallbackPath,
+        ),
+      ),
+    );
+    final photo = service.imagePath?.trim();
     return SizedBox.square(
       dimension: 80,
       child: ClipRRect(
@@ -140,23 +169,10 @@ class _ServiceVisual extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            DecoratedBox(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFFF0FDFA), Color(0xFFDDF7F2)],
-                ),
-              ),
-              child: Center(
-                child: ServiceIcon(
-                  path:
-                      service.iconPath ??
-                      ServiceIconCatalog.forCategory(service.category),
-                  size: 36,
-                ),
-              ),
-            ),
+            if (photo != null && photo.isNotEmpty)
+              RemoteOrAssetImage(source: photo, fallback: categoryVisual)
+            else
+              categoryVisual,
             if (service.badge case final badge?)
               Positioned(
                 left: 7,

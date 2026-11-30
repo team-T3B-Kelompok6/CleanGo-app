@@ -54,6 +54,29 @@ double _page(WidgetTester tester) =>
     tester.widget<PageView>(find.byType(PageView)).controller!.page!;
 
 void main() {
+  testWidgets('mengetuk banner membuka foto penuh dan bisa menutupnya', (
+    tester,
+  ) async {
+    const photo = 'assets/images/no_active_promos.png';
+    await tester.pumpWidget(_app(paths: [photo]));
+    await tester.pumpAndSettle();
+    await tester.tap(_asset(photo));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(InteractiveViewer),
+        matching: _asset(photo),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Tutup pratinjau'));
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsNothing);
+    expect(_asset(photo), findsOneWidget);
+  });
+
   testWidgets('sukses kosong menampilkan aset pemilik dengan tinggi nyata', (
     tester,
   ) async {
@@ -147,10 +170,11 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 12));
       expect(_page(tester), 0);
-      await gesture.up();
+      await gesture.cancel();
       await tester.drag(find.byType(PageView), const Offset(-600, 0));
       await tester.pumpAndSettle();
       expect(_page(tester), 1);
+      expect(find.byType(InteractiveViewer), findsNothing);
       await tester.pump(const Duration(seconds: 5));
       expect(_page(tester), 1);
       await _advance(tester);

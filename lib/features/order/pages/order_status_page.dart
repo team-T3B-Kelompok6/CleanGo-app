@@ -689,7 +689,10 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                 ),
                 child: ClipOval(
                   child: RemoteOrAssetImage(
-                    source: order.cleanerAvatarPath,
+                    source: (order.cleanerPhotoUrl != null &&
+                            order.cleanerPhotoUrl!.isNotEmpty)
+                        ? order.cleanerPhotoUrl!
+                        : order.cleanerAvatarPath,
                     fit: BoxFit.cover,
                     width: 50,
                     height: 50,

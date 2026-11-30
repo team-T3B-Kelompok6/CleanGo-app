@@ -11,12 +11,20 @@ import 'package:cleango_app/features/profile/controllers/profile_controller.dart
 import 'package:cleango_app/features/profile/pages/profile_page.dart';
 import 'package:cleango_app/features/service/controllers/service_controller.dart';
 import 'package:cleango_app/features/service/pages/service_list_page.dart';
+import 'package:cleango_app/shared/widgets/user_avatar.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 class _CountingHome extends HomeController {
   int calls = 0;
+  int backgroundBannerLoads = 0;
+
+  @override
+  Future<void> loadBanners({bool background = false}) async {
+    if (background) backgroundBannerLoads++;
+  }
 
   @override
   Future<void> loadFromApi() {
@@ -88,6 +96,117 @@ class _CountingAddress extends AddressController {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('Beranda menyegarkan promo saat aktif dan kembali dibuka', (
+    tester,
+  ) async {
+    final home = _CountingHome();
+    addTearDown(home.dispose);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<HomeController>.value(value: home),
+          ChangeNotifierProvider(create: (_) => ServiceController()),
+          ChangeNotifierProvider(create: (_) => MessageController()),
+          ChangeNotifierProvider(create: (_) => ProfileController()),
+        ],
+        child: const MaterialApp(home: HomePage()),
+      ),
+    );
+    expect(home.backgroundBannerLoads, 0);
+    await tester.pump(const Duration(seconds: 20));
+    expect(home.backgroundBannerLoads, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 20));
+    expect(home.backgroundBannerLoads, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(home.backgroundBannerLoads, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Akun menampilkan versi APK di bawah tombol keluar', (
+    tester,
+  ) async {
+    const channel = MethodChannel('com.cleango.app/update');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'installedVersionName');
+      return '4.2.7';
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<ProfileController>(
+            create: (_) => _CountingProfile(),
+          ),
+          ChangeNotifierProvider<AddressController>(
+            create: (_) => _CountingAddress(),
+          ),
+          ChangeNotifierProvider(create: (_) => BookingController()),
+        ],
+        child: const MaterialApp(home: ProfilePage()),
+      ),
+    );
+    final version = find.text('Versi 4.2.7');
+    await tester.scrollUntilVisible(
+      version,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    final logout = find.text('Keluar dari Akun');
+    expect(
+      tester.getTopLeft(version).dy,
+      greaterThan(tester.getBottomLeft(logout).dy),
+    );
+  });
+
+  testWidgets('foto profil membuka pratinjau dari Beranda dan Akun', (
+    tester,
+  ) async {
+    final profile = ProfileController();
+    addTearDown(profile.dispose);
+    for (final page in [const HomePage(), const ProfilePage()]) {
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ProfileController>.value(value: profile),
+            ChangeNotifierProvider(create: (_) => AddressController()),
+            ChangeNotifierProvider(create: (_) => BookingController()),
+            ChangeNotifierProvider<HomeController>(
+              create: (_) => _CountingHome(),
+            ),
+            ChangeNotifierProvider(create: (_) => ServiceController()),
+            ChangeNotifierProvider<MessageController>(
+              create: (_) => _CountingMessage(),
+            ),
+          ],
+          child: MaterialApp(home: page),
+        ),
+      );
+      await tester.pump();
+      final avatar = find.byType(UserAvatar);
+      await tester.tap(avatar);
+      await tester.pump();
+      expect(find.byType(InteractiveViewer), findsNothing);
+
+      profile.updateAvatarUrl('assets/icons/home.svg');
+      await tester.pump();
+      await tester.tap(avatar);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await tester.tap(find.byTooltip('Tutup pratinjau'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(InteractiveViewer), findsNothing);
+      profile.updateAvatarUrl('');
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
   Future<void> dragDown(WidgetTester tester) async {
     await tester.drag(
       find.byType(RefreshIndicator).first,
@@ -132,7 +251,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
 
-    final header = find.text('Halo, Pengguna');
+    final header = find.text('Halo');
     final yBefore = tester.getTopLeft(header).dy;
     // Tahan gesture saat refresh tertunda: konten halaman tidak ikut turun.
     final gesture = await tester.startGesture(

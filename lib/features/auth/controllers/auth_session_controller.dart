@@ -48,11 +48,9 @@ class AuthSessionController extends ChangeNotifier {
     try {
       final token = await _tokenStorage.readAccessToken().timeout(
         const Duration(seconds: 8),
-        onTimeout: () => null,
       );
       final expiresAt = await _tokenStorage.readExpiresAt().timeout(
         const Duration(seconds: 8),
-        onTimeout: () => null,
       );
       final isValid =
           token != null &&
@@ -73,11 +71,7 @@ class AuthSessionController extends ChangeNotifier {
       }
       return isValid;
     } catch (_) {
-      // A broken/unreadable secure store must not block the app; treat it as a
-      // missing session so the user can sign in again.
-      try {
-        await _tokenStorage.clearSession();
-      } catch (_) {}
+      // A transient storage error must never delete the signed-in session.
       return false;
     }
   }

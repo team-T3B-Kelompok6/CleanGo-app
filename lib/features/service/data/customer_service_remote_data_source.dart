@@ -46,7 +46,9 @@ class CustomerServiceRemoteDataSource implements ServiceRemoteDataSource {
       price: _formatRupiah((json['price'] as num?)?.toInt() ?? 0),
       category: category,
       imagePath: resolveImageUrl(imageUrl),
-      iconPath: ServiceIconCatalog.forCategory(categoryName),
+      iconPath:
+          resolveImageUrl(json['categoryIconUrl'] as String?) ??
+          ServiceIconCatalog.forCategory(categoryName),
       rating: _formatRating(json['rating']),
       popularity: (json['orderCount'] as num?)?.toInt() ?? 0,
       reviewCount: (json['reviewCount'] as num?)?.toInt() ?? 0,
@@ -61,16 +63,7 @@ class CustomerServiceRemoteDataSource implements ServiceRemoteDataSource {
 
   /// Bundled assets stay as-is; backend `/uploads/...` paths become absolute so
   /// Flutter can load them with `Image.network`.
-  static String? resolveImageUrl(String? raw) {
-    final value = raw?.trim() ?? '';
-    if (value.isEmpty) return null;
-    if (value.startsWith('assets/')) return value;
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      return value;
-    }
-    if (value.startsWith('/')) return '${ApiConfig.baseUrl}$value';
-    return null;
-  }
+  static String? resolveImageUrl(String? raw) => ApiConfig.mediaUrl(raw);
 
   static String _formatDuration(int minutes) {
     if (minutes <= 0) return '-';

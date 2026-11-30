@@ -2,7 +2,6 @@ import 'package:cleango_app/features/home/data/home_catalog.dart';
 import 'package:cleango_app/features/service/domain/models/service_model.dart';
 import 'package:cleango_app/features/home/widgets/popular_service_card.dart';
 import 'package:cleango_app/features/service/widgets/service_card.dart';
-import 'package:cleango_app/features/service/widgets/service_icon.dart';
 import 'package:cleango_app/shared/widgets/remote_or_asset_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -186,7 +185,7 @@ void main() {
       );
     });
 
-    testWidgets('popular cards show a photo while service lists keep icons', (
+    testWidgets('service cards use the same uploaded photo as popular cards', (
       tester,
     ) async {
       const service = ServiceModel(
@@ -222,20 +221,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(
+      final listPhoto = tester.widget<RemoteOrAssetImage>(
         find.descendant(
           of: find.byType(ServiceCard),
           matching: find.byType(RemoteOrAssetImage),
         ),
-        findsNothing,
       );
-      expect(
-        find.descendant(
-          of: find.byType(ServiceCard),
-          matching: find.byType(ServiceIcon),
-        ),
-        findsOneWidget,
-      );
+      expect(listPhoto.source, service.imagePath);
       expect(tester.takeException(), isNull);
     });
 

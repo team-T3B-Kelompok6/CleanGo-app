@@ -1,3 +1,4 @@
+import '../../../core/network/api_config.dart';
 import '../../service/data/service_icon_catalog.dart';
 import '../../service/domain/models/service_model.dart';
 import '../domain/models/popular_category_model.dart';
@@ -7,8 +8,7 @@ import '../domain/models/service_category_model.dart';
 /// Builds the home screen sections from the service catalogue loaded from the
 /// backend, so a category or service added in the admin dashboard shows up here.
 abstract final class HomeCatalog {
-  /// One chip per category present in the catalogue, linked to its first
-  /// service so tapping it opens that service.
+  /// One chip per category present in the catalogue.
   static List<ServiceCategoryModel> categories(List<ServiceModel> services) {
     final seen = <String>{};
     final result = <ServiceCategoryModel>[];
@@ -42,10 +42,10 @@ abstract final class HomeCatalog {
                 _categoryKey(service.category) == _categoryKey(category.name),
           );
           return ServiceCategoryModel(
-            iconPath: match.isEmpty
-                ? ServiceIconCatalog.forCategory(category.name)
-                : (match.first.iconPath ??
-                      ServiceIconCatalog.forCategory(category.name)),
+            iconPath:
+                ApiConfig.mediaUrl(category.iconUrl) ??
+                match.firstOrNull?.iconPath ??
+                ServiceIconCatalog.forCategory(category.name),
             label: category.name,
             serviceId: category.serviceId,
           );
@@ -81,11 +81,13 @@ abstract final class HomeCatalog {
       PopularServiceModel(
         serviceId: service.id,
         imagePath:
-            service.detail?.heroImagePath ?? service.imagePath ??
+            service.detail?.heroImagePath ??
+            service.imagePath ??
             service.iconPath ??
             ServiceIconCatalog.fallback,
         iconPath:
-            service.iconPath ?? ServiceIconCatalog.forCategory(service.category),
+            service.iconPath ??
+            ServiceIconCatalog.forCategory(service.category),
         badge: 'Populer',
         badgeStyle: PopularServiceBadgeStyle.primary,
         rating: service.rating ?? '-',

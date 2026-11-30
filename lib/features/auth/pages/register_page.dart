@@ -298,7 +298,16 @@ class _RegisterPageState extends State<RegisterPage> {
         expiresInSeconds: result.expiresIn,
       );
       try {
-        if (mounted) await context.read<ProfileController>().loadFromApi();
+        if (mounted) {
+          final profile = context.read<ProfileController>();
+          profile.restoreSignedInProfile(
+            id: result.user.id,
+            name: result.user.name,
+            email: result.user.email,
+            phone: result.user.phone,
+          );
+          await profile.loadFromApi();
+        }
       } catch (_) {}
       try {
         if (mounted) {

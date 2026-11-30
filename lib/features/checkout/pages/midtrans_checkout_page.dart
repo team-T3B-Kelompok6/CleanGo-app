@@ -5,7 +5,11 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../controllers/payment_flow_controller.dart';
 
 class MidtransCheckoutPage extends StatefulWidget {
-  const MidtransCheckoutPage({required this.checkoutUri, this.onCheckStatus, super.key});
+  const MidtransCheckoutPage({
+    required this.checkoutUri,
+    this.onCheckStatus,
+    super.key,
+  });
 
   final Uri checkoutUri;
   final Future<void> Function()? onCheckStatus;
@@ -49,7 +53,9 @@ class _MidtransCheckoutPageState extends State<MidtransCheckoutPage> {
     try {
       await check();
     } catch (_) {
-      _showNotice('Status pembayaran belum dapat dipastikan. Cek kembali; jangan bayar ulang.');
+      _showNotice(
+        'Status pembayaran belum dapat dipastikan. Cek kembali; jangan bayar ulang.',
+      );
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -73,7 +79,9 @@ class _MidtransCheckoutPageState extends State<MidtransCheckoutPage> {
   void didUpdateWidget(covariant MidtransCheckoutPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.checkoutUri == widget.checkoutUri) return;
-    final uri = MidtransCheckoutPage.validatedCheckoutUri(widget.checkoutUri.toString());
+    final uri = MidtransCheckoutPage.validatedCheckoutUri(
+      widget.checkoutUri.toString(),
+    );
     if (uri == null) return;
     _initialUri = _retryUri = uri;
     _error = null;
@@ -178,6 +186,17 @@ class _MidtransCheckoutPageState extends State<MidtransCheckoutPage> {
     }
   }
 
+  bool get _isSandbox => _initialUri?.host == 'app.sandbox.midtrans.com';
+
+  Future<void> _openSimulator() async {
+    if (!_isSandbox) return;
+    try {
+      final uri = Uri.https('simulator.sandbox.midtrans.com', '/v2/qris/index');
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    _showNotice('Simulator belum dapat dibuka di browser.');
+  }
+
   Future<void> _openBrowser() async {
     final uri = _initialUri;
     if (uri == null) return;
@@ -239,12 +258,19 @@ class _MidtransCheckoutPageState extends State<MidtransCheckoutPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Pindai kode QR dengan aplikasi pembayaran. Jika memakai HP yang sama, '
-              'ambil tangkapan layar lalu pilih dari galeri jika aplikasi pembayaran mendukungnya. '
-              'Setelah membayar, cek status di layar ini. Jangan bayar ulang.',
-              style: TextStyle(fontSize: 14, height: 1.45),
+            Text(
+              _isSandbox
+                  ? 'Mode uji. Buka pembayaran di browser, salin alamat gambar QR ke Simulator QRIS, lalu kembali untuk cek status.'
+                  : 'Pindai kode QR dengan aplikasi pembayaran. Jika memakai HP yang sama, '
+                        'ambil tangkapan layar lalu pilih dari galeri jika aplikasi pembayaran mendukungnya. '
+                        'Setelah membayar, cek status di layar ini. Jangan bayar ulang.',
+              style: const TextStyle(fontSize: 14, height: 1.45),
             ),
+            if (_isSandbox)
+              TextButton(
+                onPressed: _openSimulator,
+                child: const Text('Buka Simulator QRIS'),
+              ),
             if (_initialUri != null)
               TextButton(
                 onPressed: _openBrowser,
@@ -252,7 +278,9 @@ class _MidtransCheckoutPageState extends State<MidtransCheckoutPage> {
               ),
             FilledButton(
               onPressed: _checking ? null : _checkStatus,
-              child: Text(_checking ? 'Memeriksa pembayaran...' : 'Cek Status Pembayaran'),
+              child: Text(
+                _checking ? 'Memeriksa pembayaran...' : 'Cek Status Pembayaran',
+              ),
             ),
           ],
         ),

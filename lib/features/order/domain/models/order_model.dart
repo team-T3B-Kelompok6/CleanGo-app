@@ -102,6 +102,7 @@ class ScheduledOrderModel {
     this.cleanerCompletedBookings,
     this.cleanerCompletedTasks = '',
     this.cleanerAvatarPath = '',
+    this.cleanerPhotoUrl = '',
     this.cleanerPhone = '',
     this.destinationAddress = '',
     this.destinationSubAddress = '',
@@ -152,6 +153,7 @@ class ScheduledOrderModel {
   final int? cleanerCompletedBookings;
   final String cleanerCompletedTasks;
   final String cleanerAvatarPath;
+  final String? cleanerPhotoUrl;
   final String cleanerPhone;
   final String destinationAddress;
   final String destinationSubAddress;
@@ -218,6 +220,7 @@ class ScheduledOrderModel {
     int? cleanerCompletedBookings,
     String? cleanerCompletedTasks,
     String? cleanerAvatarPath,
+    String? cleanerPhotoUrl,
     String? cleanerPhone,
     String? destinationAddress,
     String? destinationSubAddress,
@@ -277,6 +280,7 @@ class ScheduledOrderModel {
       cleanerCompletedTasks:
           cleanerCompletedTasks ?? this.cleanerCompletedTasks,
       cleanerAvatarPath: cleanerAvatarPath ?? this.cleanerAvatarPath,
+      cleanerPhotoUrl: cleanerPhotoUrl ?? this.cleanerPhotoUrl,
       cleanerPhone: cleanerPhone ?? this.cleanerPhone,
       destinationAddress: destinationAddress ?? this.destinationAddress,
       destinationSubAddress:

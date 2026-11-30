@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../core/camera_access.dart';
 import '../../../shared/widgets/app_camera_preview.dart';
 import '../../../shared/widgets/app_notice.dart';
+import '../../../shared/widgets/photo_crop.dart';
 import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../../booking/domain/models/review_photo_model.dart';
 import '../controllers/order_controller.dart';
@@ -184,7 +185,20 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
       );
       return;
     }
-    if (!_draft.addPhoto(ReviewPhotoModel(bytes: bytes, contentType: type))) {
+    final Uint8List? selected;
+    try {
+      selected = await showPhotoCrop(context, bytes, allowOriginal: true);
+    } catch (_) {
+      if (!mounted) return;
+      AppNotice.show(context, 'Foto gagal dibuka.', type: AppNoticeType.error);
+      return;
+    }
+    if (!mounted || selected == null) return;
+    final photo = ReviewPhotoModel(
+      bytes: selected,
+      contentType: identical(selected, bytes) ? type : 'image/png',
+    );
+    if (!_draft.addPhoto(photo)) {
       AppNotice.show(
         context,
         'Maksimal 3 foto yang dapat dilampirkan.',

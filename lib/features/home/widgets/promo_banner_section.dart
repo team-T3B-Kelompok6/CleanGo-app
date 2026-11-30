@@ -1,3 +1,7 @@
+import '../../../core/network/api_config.dart';
+import '../../../shared/widgets/photo_preview.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -172,9 +176,11 @@ class _PromoBannerSectionState extends State<PromoBannerSection>
                 final selected = _page % paths.length == index;
                 return Semantics(
                   selected: selected,
+                  button: true,
                   label: 'Buka promo ${index + 1}',
-                  child: IconButton(
-                    onPressed: () {
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
                       _schedule();
                       final delta =
                           (index - _page % paths.length + paths.length) %
@@ -185,12 +191,23 @@ class _PromoBannerSectionState extends State<PromoBannerSection>
                         curve: Curves.easeOutCubic,
                       );
                     },
-                    icon: Icon(
-                      Icons.circle,
-                      size: selected ? 10 : 6,
-                      color: selected
-                          ? AppColors.primary
-                          : AppColors.primarySoft,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 3,
+                        vertical: 10,
+                      ),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        width: selected ? 18 : 6,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(2),
+                          color: selected
+                              ? AppColors.primary
+                              : AppColors.primarySoft,
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -208,9 +225,16 @@ class _BannerImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return PhotoPreview(source: source, label: 'gambar promo', child: _image());
+  }
+
+  Widget _image() {
     Widget failure(BuildContext context, Object error, StackTrace? stack) =>
         const Center(child: Text('Gagal memuat gambar promo'));
     final uri = Uri.tryParse(source);
+    if (ApiConfig.isVersionedCatalogMedia(uri)) {
+      return RemoteOrAssetImage(source: source, fit: BoxFit.cover);
+    }
     return uri != null && (uri.scheme == 'http' || uri.scheme == 'https')
         ? Image.network(source, fit: BoxFit.cover, errorBuilder: failure)
         : Image.asset(source, fit: BoxFit.cover, errorBuilder: failure);

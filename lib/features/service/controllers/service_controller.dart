@@ -40,10 +40,11 @@ class ServiceController extends ChangeNotifier {
             .map((service) => service.category.trim())
             .where((category) => category.isNotEmpty)
             .toSet()
-            .toList()
-          ..sort();
+          ..remove(filters.first);
+    if (_selectedFilter != filters.first) categories.add(_selectedFilter);
+    final sorted = categories.toList()..sort();
     if (categories.isEmpty) return filters;
-    return [filters.first, ...categories];
+    return [filters.first, ...sorted];
   }
 
   final AppPreferences? preferences;
@@ -112,7 +113,7 @@ class ServiceController extends ChangeNotifier {
         .where((service) {
           final matchesFilter =
               _selectedFilter == filterOptions.first ||
-              service.category == _selectedFilter;
+              service.category.trim() == _selectedFilter;
           final matchesSearch =
               normalizedQuery.isEmpty ||
               service.title.toLowerCase().contains(normalizedQuery) ||
@@ -141,6 +142,14 @@ class ServiceController extends ChangeNotifier {
 
     _searchQuery = query;
     notifyListeners();
+  }
+
+  void openCategory(String? category) {
+    resetFilters();
+    if (category == null || category.trim().isEmpty) return;
+    _selectedFilter = category.trim();
+    notifyListeners();
+    unawaited(preferences?.saveLastServiceFilter(_selectedFilter));
   }
 
   void resetFilters() {
@@ -188,9 +197,6 @@ class ServiceController extends ChangeNotifier {
     final selectedId = _selectedService?.id;
     _allServices = List<ServiceModel>.from(services);
     _selectedService = findServiceById(selectedId);
-    if (!filterOptions.contains(_selectedFilter)) {
-      _selectedFilter = filterOptions.first;
-    }
     notifyListeners();
   }
 

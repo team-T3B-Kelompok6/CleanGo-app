@@ -1,13 +1,21 @@
 import 'package:flutter/material.dart';
 
+import 'photo_preview.dart';
 import 'remote_or_asset_image.dart';
 
 class UserAvatar extends StatelessWidget {
-  const UserAvatar({super.key, this.source, this.size = 56, this.borderColor});
+  const UserAvatar({
+    super.key,
+    this.source,
+    this.size = 56,
+    this.borderColor,
+    this.previewLabel,
+  });
 
   final String? source;
   final double size;
   final Color? borderColor;
+  final String? previewLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -17,8 +25,18 @@ class UserAvatar extends StatelessWidget {
       height: size,
       padding: EdgeInsets.all(borderColor == null ? 0 : 2),
       decoration: BoxDecoration(shape: BoxShape.circle, color: borderColor),
-      child: ClipOval(child: value.isEmpty ? _fallback() : _image(value)),
+      child: ClipOval(
+        child: value.isEmpty ? _fallback() : _imageWithPreview(value),
+      ),
     );
+  }
+
+  Widget _imageWithPreview(String value) {
+    final image = _image(value);
+    final label = previewLabel;
+    return label == null
+        ? image
+        : PhotoPreview(source: value, label: label, child: image);
   }
 
   Widget _image(String value) {

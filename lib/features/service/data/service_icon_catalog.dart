@@ -10,7 +10,7 @@ abstract final class ServiceIconCatalog {
     final key = value.trim().toLowerCase();
     return switch (key) {
       'rumah' => rumah,
-      'kamar dan kos' || 'kamar' || 'kos' => kamar,
+      'kamar & kos' || 'kamar dan kos' || 'kamar' || 'kos' => kamar,
       'kantor' => office,
       'sofa dan kasur' || 'sofa' || 'kasur' => sofa,
       'ac' => ac,

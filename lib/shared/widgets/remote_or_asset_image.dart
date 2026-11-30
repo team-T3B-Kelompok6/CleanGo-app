@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -11,6 +12,7 @@ class RemoteOrAssetImage extends StatelessWidget {
     this.fit = BoxFit.cover,
     this.width,
     this.height,
+    this.fallback,
     super.key,
   });
 
@@ -18,8 +20,11 @@ class RemoteOrAssetImage extends StatelessWidget {
   final BoxFit fit;
   final double? width;
   final double? height;
+  final Widget? fallback;
 
-  bool get _isSvg => source.toLowerCase().endsWith('.svg');
+  bool get _isSvg => (Uri.tryParse(source.trim())?.path ?? source)
+      .toLowerCase()
+      .endsWith('.svg');
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +68,17 @@ class RemoteOrAssetImage extends StatelessWidget {
         errorBuilder: (_, _, _) => _placeholder(),
       );
     }
+    if (ApiConfig.isVersionedCatalogMedia(Uri.tryParse(url))) {
+      return CachedNetworkImage(
+        imageUrl: url,
+        fit: fit,
+        width: width,
+        height: height,
+        fadeInDuration: Duration.zero,
+        placeholder: (_, _) => _placeholder(),
+        errorWidget: (_, _, _) => _placeholder(),
+      );
+    }
     return Image.network(
       url,
       fit: fit,
@@ -74,22 +90,24 @@ class RemoteOrAssetImage extends StatelessWidget {
     );
   }
 
-  Widget _placeholder() => SizedBox(
-    width: width,
-    height: height,
-    child: ColoredBox(
-      color: const Color(0xFFE8FAF7),
-      child: Center(
-        child: SvgPicture.asset(
-          'assets/icons/service_placeholder.svg',
-          width: (width ?? 48) * 0.5,
-          height: (height ?? 48) * 0.5,
-          colorFilter: const ColorFilter.mode(
-            Color(0xFF00685F),
-            BlendMode.srcIn,
+  Widget _placeholder() =>
+      fallback ??
+      SizedBox(
+        width: width,
+        height: height,
+        child: ColoredBox(
+          color: const Color(0xFFE8FAF7),
+          child: Center(
+            child: SvgPicture.asset(
+              'assets/icons/service_placeholder.svg',
+              width: (width ?? 48) * 0.5,
+              height: (height ?? 48) * 0.5,
+              colorFilter: const ColorFilter.mode(
+                Color(0xFF00685F),
+                BlendMode.srcIn,
+              ),
+            ),
           ),
         ),
-      ),
-    ),
-  );
+      );
 }

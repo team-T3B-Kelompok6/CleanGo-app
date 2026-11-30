@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../../../shared/widgets/app_update_button.dart';
+
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -187,9 +190,11 @@ class _ProfilePageState extends State<ProfilePage> {
                           ],
                         ),
                         const SizedBox(height: 16),
+                        const AppUpdateButton(),
                         _LogoutButton(
                           onTap: widget.onLogout ?? () => _logout(context),
                         ),
+                        const InstalledAppVersion(),
                       ],
                     ),
                   ),
@@ -231,8 +236,10 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _logout(BuildContext context) async {
     final addresses = context.read<AddressController>();
     final booking = context.read<BookingController>();
+    final profile = context.read<ProfileController>();
     try {
       await context.read<AuthSessionController>().signOut();
+      profile.resetProfile();
       await addresses.clearLocal();
       await booking.clearDraft();
     } catch (_) {
@@ -274,6 +281,7 @@ class _ProfileIdentityCard extends StatelessWidget {
             source: profile.avatarUrl,
             size: 56,
             borderColor: AppColors.primaryBorder,
+            previewLabel: 'foto profil',
           ),
           const SizedBox(width: 14),
           Expanded(

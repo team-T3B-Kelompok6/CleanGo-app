@@ -55,6 +55,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PushNotificationChannel.register(this, flutterEngine)
+        val updater = AppUpdateChannel(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.cleango.app/update")
+            .setMethodCallHandler(updater::handle)
         locationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.cleango.app/location")
         locationChannel.setMethodCallHandler { call, result ->
             if (call.method == "getCurrentLocation") {

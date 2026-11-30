@@ -27,8 +27,23 @@ class ApiConfig {
     if (value.startsWith('http://') || value.startsWith('https://')) {
       return value;
     }
+    if (value.startsWith('/uploads/')) {
+      return Uri.parse(baseUrl).resolve(value).toString();
+    }
     if (value.startsWith('/')) return '$baseUrl$value';
     return null;
+  }
+
+  // Only versioned public catalog files are eligible for disk caching.
+  static bool isVersionedCatalogMedia(Uri? uri) {
+    if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    final api = Uri.parse(baseUrl);
+    return uri.host == api.host &&
+        uri.port == api.port &&
+        RegExp(r'^/uploads/catalog-optimized/[a-f0-9-]+[.](webp|jpg|png)$')
+            .hasMatch(uri.path);
   }
 
   static const String apiPrefix = '/api';

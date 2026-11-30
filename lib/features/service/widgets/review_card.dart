@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/photo_preview.dart';
 import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../../../shared/widgets/user_avatar.dart';
 import '../domain/models/service_model.dart';
@@ -34,7 +35,11 @@ class ServiceReviewCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              UserAvatar(source: review.avatarUrl, size: 34),
+              UserAvatar(
+                source: review.avatarUrl,
+                size: 34,
+                previewLabel: 'foto profil pengulas',
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -133,11 +138,10 @@ class _ReviewImage extends StatelessWidget {
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(9),
-      child: RemoteOrAssetImage(
+      child: PhotoPreview(
         source: imagePath,
-        width: 82,
-        height: 82,
-        fit: BoxFit.cover,
+        label: 'foto ulasan',
+        child: RemoteOrAssetImage(source: imagePath, width: 82, height: 82),
       ),
     );
   }

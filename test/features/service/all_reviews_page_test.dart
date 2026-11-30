@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:cleango_app/features/service/data/customer_service_reviews_api.dart';
 import 'package:cleango_app/features/service/domain/models/service_model.dart';
 import 'package:cleango_app/features/service/pages/all_reviews_page.dart';
+import 'package:cleango_app/shared/widgets/photo_preview.dart';
+import 'package:cleango_app/shared/widgets/remote_or_asset_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -104,6 +106,46 @@ const _service = ServiceModel(
 );
 
 void main() {
+  testWidgets('foto pada kartu Ulasan Pengguna dapat diperbesar', (
+    tester,
+  ) async {
+    const source = 'assets/images/no_active_promos.png';
+    await _openReviews(
+      tester,
+      _FakeReviewsApi(
+        pages: {
+          1: const ServiceReviewsPage(
+            rating: 5,
+            reviewCount: 1,
+            satisfactionPercentage: 100,
+            reviews: [
+              ServiceReviewModel(
+                name: 'Pelanggan',
+                comment: 'Bersih',
+                rating: 5,
+                date: 'Hari ini',
+                imagePaths: [source],
+              ),
+            ],
+            page: 1,
+            hasMore: false,
+          ),
+        },
+      ),
+    );
+    await tester.tap(find.byType(PhotoPreview));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<RemoteOrAssetImage>(
+        find.descendant(
+          of: find.byType(InteractiveViewer),
+          matching: find.byType(RemoteOrAssetImage),
+        ),
+      ).source,
+      source,
+    );
+  });
+
   testWidgets('loads public reviews and shows a load-more button', (
     tester,
   ) async {

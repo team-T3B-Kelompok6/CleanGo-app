@@ -41,25 +41,36 @@ class HomeController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> loadBanners() async {
+  Future<void> loadBanners({bool background = false}) async {
     final api = bannerApi;
     if (_disposed || _bannerLoading || api == null) return;
     _bannerLoading = true;
-    _bannerStatus = BannerStatus.loading;
-    _bannerError = null;
-    _notify();
+    if (!background) {
+      _bannerStatus = BannerStatus.loading;
+      _bannerError = null;
+      _notify();
+    }
+    var changed = !background;
     try {
       final banners = await api.fetchBanners();
       if (_disposed) return;
+      changed =
+          changed ||
+          _bannerStatus != BannerStatus.success ||
+          !listEquals(_banners, banners);
       _banners = List.of(banners);
       _bannerStatus = BannerStatus.success;
+      _bannerError = null;
     } catch (error) {
       if (_disposed) return;
-      _bannerError = error.toString();
-      _bannerStatus = BannerStatus.error;
+      if (!background || _bannerStatus == BannerStatus.loading) {
+        _bannerError = error.toString();
+        _bannerStatus = BannerStatus.error;
+        changed = true;
+      }
     } finally {
       _bannerLoading = false;
-      _notify();
+      if (changed) _notify();
     }
   }
 

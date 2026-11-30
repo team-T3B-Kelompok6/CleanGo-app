@@ -95,6 +95,32 @@ void main() {
     expect(controller.bannerError, isNotNull);
   });
 
+  test(
+    'sinkronisasi otomatis memunculkan dan menghilangkan promo tanpa loading',
+    () async {
+      final api = _BannerApi();
+      final controller = HomeController(bannerApi: api);
+      addTearDown(controller.dispose);
+      await controller.loadBanners();
+      final states = <BannerStatus>[];
+      controller.addListener(() => states.add(controller.bannerStatus));
+
+      const banner = 'https://example.test/scheduled.png';
+      api.result = [banner];
+      await controller.loadBanners(background: true);
+      expect(controller.banners, [banner]);
+      await controller.loadBanners(background: true);
+      api.fail = true;
+      await controller.loadBanners(background: true);
+      expect(controller.banners, [banner]);
+      api.fail = false;
+      api.result = [];
+      await controller.loadBanners(background: true);
+      expect(controller.banners, isEmpty);
+      expect(states, [BannerStatus.success, BannerStatus.success]);
+    },
+  );
+
   test('banner kosong sukses tetap sukses saat kategori gagal', () async {
     final controller = HomeController(
       bannerApi: _BannerApi(),

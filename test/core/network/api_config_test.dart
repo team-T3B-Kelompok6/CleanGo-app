@@ -39,6 +39,17 @@ void main() {
     expect(ApiConfig.baseUrl.endsWith('/api'), isFalse);
     expect(ApiConfig.baseUrl.endsWith('/'), isFalse);
   });
+  test('public uploads resolve at the site root', () {
+    final site = Uri.parse(ApiConfig.baseUrl);
+    expect(
+      ApiConfig.mediaUrl('/uploads/avatar.jpg'),
+      site.resolve('/uploads/avatar.jpg').toString(),
+    );
+    expect(
+      ApiConfig.mediaUrl('/api/customer/bookings/photo'),
+      '${ApiConfig.baseUrl}/api/customer/bookings/photo',
+    );
+  });
   test(
     'customer requests keep one API prefix and the same base used by Boo',
     () async {

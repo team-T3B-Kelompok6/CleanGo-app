@@ -94,6 +94,18 @@ void main() {
       expect(models.single.serviceId, isNull);
     });
 
+    test('uses the uploaded image even before services have loaded', () {
+      final models = HomeCatalog.fromPopularCategories(const [
+        PopularCategoryModel(
+          id: '2',
+          name: 'Kamar & Kos',
+          serviceId: null,
+          iconUrl: 'https://example.test/uploads/room.webp',
+        ),
+      ], const []);
+      expect(models.single.iconPath, 'https://example.test/uploads/room.webp');
+    });
+
     test('falls back to the default icon for an unknown category', () {
       final models = HomeCatalog.fromPopularCategories(const [
         PopularCategoryModel(id: '9', name: 'Gudang', serviceId: null),

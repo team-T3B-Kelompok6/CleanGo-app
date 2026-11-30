@@ -149,6 +149,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
+  testWidgets('opens the selected category from Home', (tester) async {
+    await tester.pumpWidget(buildHome());
+    await tester.tap(find.text('Rumah').first);
+    await finishNavigation(tester);
+    final page = find.byType(ServiceListPage);
+    expect(page, findsOneWidget);
+    expect(tester.element(page).read<ServiceController>().selectedFilter, 'Rumah');
+    expect(find.byType(ServiceCard), findsOneWidget);
+    expect(find.byType(ServiceDetailPage), findsNothing);
+    await disposeApp(tester);
+  });
+
   testWidgets('opens the service, booking, and checkout flow from Home', (
     tester,
   ) async {

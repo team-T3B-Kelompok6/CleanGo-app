@@ -6,6 +6,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/photo_preview.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../../booking/controllers/booking_controller.dart';
 import '../../booking/pages/booking_page.dart';
 import '../data/service_icon_catalog.dart';
@@ -13,7 +15,6 @@ import '../domain/models/service_model.dart';
 import '../widgets/service_icon.dart';
 import '../controllers/service_controller.dart';
 import 'all_reviews_page.dart';
-import '../../../shared/widgets/remote_or_asset_image.dart';
 
 class ServiceDetailPage extends StatelessWidget {
   const ServiceDetailPage({super.key});
@@ -121,7 +122,11 @@ class _Hero extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               if (imagePath != null)
-                RemoteOrAssetImage(source: imagePath)
+                PhotoPreview(
+                  source: imagePath,
+                  label: 'foto layanan',
+                  child: RemoteOrAssetImage(source: imagePath),
+                )
               else
                 DecoratedBox(
                   decoration: const BoxDecoration(
@@ -140,13 +145,15 @@ class _Hero extends StatelessWidget {
                     ),
                   ),
                 ),
-              const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x20000000), Colors.transparent],
-                    stops: [0, 0.42],
+              const IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x20000000), Colors.transparent],
+                      stops: [0, 0.42],
+                    ),
                   ),
                 ),
               ),

@@ -43,6 +43,23 @@ class _PasswordService extends CustomerProfileService {
 }
 
 void main() {
+  test('keeps the authenticated identity when profile refresh fails', () async {
+    final controller = ProfileController(
+      tokenStorage: _MemoryTokens('valid-local-session'),
+      service: _UnavailableProfile(),
+    );
+    controller.restoreSignedInProfile(
+      id: 72,
+      name: 'Pelanggan Uji',
+      email: 'test@example.com',
+    );
+    await controller.loadFromApi();
+    expect(controller.fullName, 'Pelanggan Uji');
+    expect(controller.error, isNotNull);
+    controller.resetProfile();
+    expect(controller.fullName, isEmpty);
+  });
+
   group('UserProfileModel Tests', () {
     test('formattedBirthDate formats correctly to Indonesian date string', () {
       final model = UserProfileModel(
@@ -264,4 +281,10 @@ void main() {
       },
     );
   });
+}
+
+class _UnavailableProfile extends CustomerProfileService {
+  @override
+  Future<UserProfileModel> fetchProfile(String token) async =>
+      throw StateError('offline');
 }

@@ -683,6 +683,7 @@ class OrderController extends ChangeNotifier {
             previous.backendBookingId == incoming.backendBookingId &&
             previous.stage == incoming.stage &&
             previous.cleanerName == incoming.cleanerName &&
+            previous.cleanerPhone == incoming.cleanerPhone &&
             previous.scheduledAt == incoming.scheduledAt &&
             previous.hasDestinationCoordinates ==
                 incoming.hasDestinationCoordinates &&
@@ -791,6 +792,9 @@ class OrderController extends ChangeNotifier {
       workStartedAt: booking.startedAt,
       price: BookingController.formatRupiah(booking.totalAmount),
       cleanerName: booking.cleanerName,
+      cleanerPhone: booking.cleanerPhone,
+      cleanerAvatarPath: booking.cleanerPhotoUrl,
+      cleanerPhotoUrl: booking.cleanerPhotoUrl,
       cleanerCompletedBookings: booking.cleanerCompletedBookings,
       customerName: booking.recipientName,
       customerPhone: booking.recipientPhone,

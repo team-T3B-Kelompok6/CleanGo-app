@@ -18,6 +18,7 @@ class ProfileController extends ChangeNotifier {
   final CustomerProfileService _service;
   String? _error;
   bool _loading = false;
+  int _profileRequest = 0;
   String? get error => _error;
   bool get loading => _loading;
 
@@ -28,17 +29,21 @@ class ProfileController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final request = ++_profileRequest;
     _loading = true;
     _error = null;
     notifyListeners();
     try {
-      _profile = await _service.fetchProfile(token);
-    } catch (e) {
-      _error = 'Gagal memuat profil: ${e.toString()}';
-      _profile = _initialProfile;
+      final profile = await _service.fetchProfile(token);
+      if (request == _profileRequest) _profile = profile;
+    } catch (_) {
+      if (request == _profileRequest)
+        _error = 'Profil belum dapat dimuat. Coba lagi.';
     } finally {
-      _loading = false;
-      notifyListeners();
+      if (request == _profileRequest) {
+        _loading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -72,7 +77,9 @@ class ProfileController extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (e) {
-      _error = e is ApiException ? e.message : 'Gagal menyimpan data ke server.';
+      _error = e is ApiException
+          ? e.message
+          : 'Gagal menyimpan data ke server.';
       notifyListeners();
       return false;
     }
@@ -159,6 +166,30 @@ class ProfileController extends ChangeNotifier {
   String get avatarAsset => _profile.avatarAsset;
   String? get avatarUrl => _profile.avatarUrl;
   String get avatarSource => _profile.avatarSource;
+
+  void resetProfile() {
+    _profileRequest++;
+    _profile = _initialProfile;
+    _loading = false;
+    _error = null;
+    notifyListeners();
+  }
+
+  void restoreSignedInProfile({
+    required int id,
+    required String name,
+    required String email,
+    String? phone,
+  }) {
+    _profileRequest++;
+    _profile = UserProfileModel.fromCustomerJson({
+      'id': id,
+      'name': name,
+      'email': email,
+      'phone': phone,
+    });
+    notifyListeners();
+  }
 
   void updateProfile({
     String? fullName,

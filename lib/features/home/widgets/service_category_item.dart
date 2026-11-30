@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../service/data/service_icon_catalog.dart';
 import '../../service/widgets/service_icon.dart';
 
 import '../../../core/theme/app_theme.dart';
@@ -47,11 +48,14 @@ class ServiceCategoryItem extends StatelessWidget {
                   ),
                 ],
               ),
-              child: SizedBox.square(
-                dimension: 24,
-                child: FittedBox(
-                  fit: BoxFit.contain,
-                  child: ServiceIcon(path: iconPath),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(15),
+                child: ServiceIcon(
+                  path: iconPath,
+                  size: iconPath.startsWith('http') || iconPath.startsWith('/')
+                      ? 44
+                      : 24,
+                  fallbackPath: ServiceIconCatalog.forCategory(label),
                 ),
               ),
             ),

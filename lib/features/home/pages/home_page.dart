@@ -35,7 +35,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
-  Timer? _notificationTimer;
+  Timer? _homeUpdatesTimer;
 
   @override
   void initState() {
@@ -46,11 +46,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context.read<HomeController>().loadFromApi();
       context.read<MessageController>().loadFromApi();
     });
-    // Polling ringan agar titik notifikasi langsung muncul tanpa menekan
-    // lonceng; berhenti saat halaman ditutup.
-    _notificationTimer = Timer.periodic(
+    _startHomeUpdates();
+  }
+
+  void _refreshHomeUpdates() {
+    unawaited(context.read<HomeController>().loadBanners(background: true));
+    unawaited(context.read<MessageController>().loadFromApi());
+  }
+
+  void _startHomeUpdates() {
+    _homeUpdatesTimer ??= Timer.periodic(
       const Duration(seconds: 20),
-      (_) => context.read<MessageController>().loadFromApi(),
+      (_) => _refreshHomeUpdates(),
     );
   }
 
@@ -58,22 +65,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
     if (state == AppLifecycleState.resumed) {
-      context.read<MessageController>().loadFromApi();
-      _notificationTimer ??= Timer.periodic(
-        const Duration(seconds: 20),
-        (_) => context.read<MessageController>().loadFromApi(),
-      );
+      _refreshHomeUpdates();
+      _startHomeUpdates();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
-      _notificationTimer?.cancel();
-      _notificationTimer = null;
+      _homeUpdatesTimer?.cancel();
+      _homeUpdatesTimer = null;
     }
   }
 
   @override
   void dispose() {
-    _notificationTimer?.cancel();
+    _homeUpdatesTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -149,8 +153,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           child: _ServiceCategoriesSection(
                             categories: catalogCategories,
                             onViewAll: () => _openServices(context),
-                            onServiceSelected: (serviceId) =>
-                                _openServiceDetail(context, serviceId),
+                            onCategorySelected: (category) =>
+                                _openServices(context, category: category),
                           ),
                         ),
                         SliverToBoxAdapter(
@@ -200,8 +204,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  void _openServices(BuildContext context) {
-    context.read<ServiceController>().resetFilters();
+  void _openServices(BuildContext context, {String? category}) {
+    context.read<ServiceController>().openCategory(category);
     Navigator.pushNamed(context, AppRoutes.services);
   }
 
@@ -263,12 +267,12 @@ class _ServiceCategoriesSection extends StatelessWidget {
   const _ServiceCategoriesSection({
     required this.categories,
     required this.onViewAll,
-    required this.onServiceSelected,
+    required this.onCategorySelected,
   });
 
   final List<ServiceCategoryModel> categories;
   final VoidCallback onViewAll;
-  final ValueChanged<String?> onServiceSelected;
+  final ValueChanged<String> onCategorySelected;
 
   @override
   Widget build(BuildContext context) {
@@ -313,7 +317,7 @@ class _ServiceCategoriesSection extends StatelessWidget {
                 iconPath: category.iconPath,
                 label: category.label,
                 accentText: category.accentText,
-                onTap: () => onServiceSelected(category.serviceId),
+                onTap: () => onCategorySelected(category.label),
               );
             },
           ),
@@ -342,9 +346,7 @@ class _HomeHeaderState extends State<_HomeHeader> {
   @override
   Widget build(BuildContext context) {
     final profile = context.watch<ProfileController>().profile;
-    final greetingName = profile.fullName.isNotEmpty
-        ? profile.fullName
-        : 'Pengguna';
+    final greetingName = profile.fullName.isNotEmpty ? profile.fullName : '';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Row(
@@ -367,7 +369,11 @@ class _HomeHeaderState extends State<_HomeHeader> {
                       ),
                     ],
                   ),
-                  child: UserAvatar(source: profile.avatarUrl, size: 44),
+                  child: UserAvatar(
+                    source: profile.avatarUrl,
+                    size: 44,
+                    previewLabel: 'foto profil',
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -379,7 +385,9 @@ class _HomeHeaderState extends State<_HomeHeader> {
                         children: [
                           Flexible(
                             child: Text(
-                              'Halo, $greetingName',
+                              greetingName.isEmpty
+                                  ? 'Halo'
+                                  : 'Halo, $greetingName',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

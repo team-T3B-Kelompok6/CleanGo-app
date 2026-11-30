@@ -1,19 +1,32 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../../shared/contact/contact_launcher.dart';
+import '../../../shared/widgets/app_dialog.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../../booking/pages/booking_page.dart';
-import '../../service/data/service_data.dart';
+import '../../service/controllers/service_controller.dart';
+import '../../service/pages/service_list_page.dart';
 import '../controllers/order_controller.dart';
 import '../domain/models/order_model.dart';
+import '../widgets/hold_countdown_banner.dart';
 import '../widgets/order_tracking_map.dart';
 import 'orders_page.dart';
 import 'review_rating_page.dart';
 
 class OrderStatusPage extends StatefulWidget {
-  const OrderStatusPage({this.openedAfterPayment = false, super.key});
+  const OrderStatusPage({
+    this.openedAfterPayment = false,
+    this.bookingId,
+    super.key,
+  });
 
   final bool openedAfterPayment;
+  final String? bookingId;
 
   @override
   State<OrderStatusPage> createState() => _OrderStatusPageState();
@@ -24,11 +37,53 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
   final DraggableScrollableController _sheetController =
       DraggableScrollableController();
   double _sheetSize = 0.56;
+  String? _trackedBookingId;
+  bool _refreshing = false;
+  Timer? _statusTimer;
+  Timer? _elapsedTimer;
 
   @override
   void initState() {
     super.initState();
     _sheetController.addListener(_syncMapControlsWithSheet);
+    _trackedBookingId =
+        widget.bookingId ??
+        context.read<OrderController>().scheduledOrder.backendBookingId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_refreshTracking());
+    });
+    _statusTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      unawaited(_refreshTracking());
+    });
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_isVisible) return;
+      final controller = context.read<OrderController>();
+      if (!controller.isTravelStage &&
+          controller.currentStage != OrderStatusStage.sedangDikerjakan) {
+        return;
+      }
+      setState(() {});
+    });
+  }
+
+  bool get _isVisible =>
+      mounted &&
+      (ModalRoute.of(context)?.isCurrent ?? true) &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  Future<void> _refreshTracking() async {
+    if (!_isVisible || _refreshing) return;
+    _refreshing = true;
+    final controller = context.read<OrderController>();
+    try {
+      await controller.loadFromApi();
+      if (!_isVisible) return;
+      final bookingId = _trackedBookingId;
+      if (bookingId != null && !controller.selectBooking(bookingId)) return;
+      if (!controller.etaLoading) await controller.refreshEta();
+    } finally {
+      _refreshing = false;
+    }
   }
 
   void _syncMapControlsWithSheet() {
@@ -40,6 +95,8 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
+    _elapsedTimer?.cancel();
     _sheetController.removeListener(_syncMapControlsWithSheet);
     _sheetController.dispose();
     super.dispose();
@@ -63,6 +120,35 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
     );
   }
 
+  Future<void> _cancelDuringHold(
+    BuildContext context,
+    ScheduledOrderModel order,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AppDialog(
+        title: 'Batalkan pesanan?',
+        message: 'Pesanan akan dibatalkan jika petugas belum ditugaskan.',
+        confirmLabel: 'Batalkan Pesanan',
+        cancelLabel: 'Kembali',
+        onConfirm: () => Navigator.pop(dialogContext, true),
+        isDestructive: true,
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final controller = context.read<OrderController>();
+    final ok =
+        controller.selectScheduledOrder(order.orderNumber) &&
+        await controller.cancelScheduledOrder();
+    if (!context.mounted) return;
+    AppNotice.show(
+      context,
+      ok ? 'Pesanan dibatalkan.' : 'Pembatalan gagal karena sudah ditugaskan.',
+      type: ok ? AppNoticeType.success : AppNoticeType.error,
+    );
+    if (ok) _navigateBackToScheduled(context);
+  }
+
   void _autoNavigateToRating(ScheduledOrderModel order) {
     if (_hasNavigatedToRating) return;
     _hasNavigatedToRating = true;
@@ -73,6 +159,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
         MaterialPageRoute<void>(
           builder: (_) => ReviewRatingPage(
             orderId: order.orderNumber,
+            bookingId: order.backendBookingId,
             serviceName: order.serviceName,
             serviceImagePath: order.serviceImagePath,
           ),
@@ -81,40 +168,25 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
     });
   }
 
-  void _openWhatsApp(BuildContext context, String target, String phone) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Image.asset(
-              'assets/icons/whatsapp.png',
-              width: 20,
-              height: 20,
-              errorBuilder: (_, _, _) => const Icon(
-                Icons.chat_bubble_rounded,
-                color: Colors.white,
-                size: 20,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Membuka chat WhatsApp dengan $target ($phone)...',
-                style: const TextStyle(fontFamily: 'Inter'),
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: const Color(0xFF159466),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+  Future<void> _openWhatsApp(
+    BuildContext context,
+    String target,
+    String phone,
+  ) {
+    return openWhatsApp(context, phone: phone, targetLabel: target);
   }
 
   @override
   Widget build(BuildContext context) {
     final orderController = context.watch<OrderController>();
     final order = orderController.scheduledOrder;
+    if (_trackedBookingId != null &&
+        order.backendBookingId != _trackedBookingId) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Status Pesanan')),
+        body: const Center(child: Text('Status pesanan belum dapat dimuat.')),
+      );
+    }
     final currentStage = orderController.currentStage;
     final isFinished = currentStage == OrderStatusStage.selesai;
 
@@ -138,6 +210,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
             children: [
               Positioned.fill(
                 child: OrderTrackingMap(
+                  key: ValueKey(order.orderNumber),
                   order: order,
                   height: MediaQuery.sizeOf(context).height,
                   borderRadius: 0,
@@ -175,9 +248,50 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                           ),
                         ),
                         const SizedBox(height: 14),
-                        _buildEstimatedArrivalCard(order),
+                        if (order.canCancel &&
+                            order.holdUntil != null &&
+                            order.holdUntil!.isAfter(DateTime.now())) ...[
+                          HoldCountdownBanner(
+                            holdUntil: order.holdUntil!,
+                            onCancel: () => _cancelDuringHold(context, order),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        if (orderController.canModifyScheduledOrder ||
+                            orderController.canCancelScheduledOrder) ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed:
+                                      orderController.canModifyScheduledOrder
+                                      ? () => showOrderReschedulePicker(
+                                          context,
+                                          orderController,
+                                        )
+                                      : null,
+                                  child: const Text('Ubah Jadwal'),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed:
+                                      orderController.canCancelScheduledOrder
+                                      ? () => _cancelDuringHold(context, order)
+                                      : null,
+                                  child: const Text('Batalkan Pesanan'),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        _buildEstimatedArrivalCard(orderController),
                         const SizedBox(height: 14),
-                        _buildCleanerCard(context, order),
+                        currentStage == OrderStatusStage.dikonfirmasi
+                            ? _buildWaitingCleanerCard()
+                            : _buildCleanerCard(context, order),
                         const SizedBox(height: 14),
                         _buildServiceStagesCard(
                           context,
@@ -223,7 +337,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                           ),
                         ],
                         const SizedBox(height: 14),
-                        _buildSupportHelpCard(context),
+                        _buildSupportHelpCard(context, order),
                       ],
                     ),
                   );
@@ -242,9 +356,16 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
   }
 
   void _reorder(BuildContext context, ScheduledOrderModel order) {
-    final service = ServiceData.services.firstWhere(
+    final services = context.read<ServiceController>().allServices;
+    if (services.isEmpty) {
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const ServiceListPage()));
+      return;
+    }
+    final service = services.firstWhere(
       (item) => item.title.toLowerCase() == order.serviceName.toLowerCase(),
-      orElse: () => ServiceData.services.first,
+      orElse: () => services.first,
     );
     Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => BookingPage(service: service)),
@@ -410,7 +531,10 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
     );
   }
 
-  Widget _buildEstimatedArrivalCard(ScheduledOrderModel order) {
+  Widget _buildEstimatedArrivalCard(OrderController controller) {
+    final isWorking =
+        controller.currentStage == OrderStatusStage.sedangDikerjakan;
+    final detail = controller.etaDetail;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -445,9 +569,9 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Perkiraan Waktu Tiba',
-                  style: TextStyle(
+                Text(
+                  controller.etaCardTitle,
+                  style: const TextStyle(
                     color: Color(0xFF64748B),
                     fontFamily: 'Inter',
                     fontSize: 12.5,
@@ -455,29 +579,66 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Text.rich(
-                  TextSpan(
-                    text: 'Cleaner tiba pukul ',
-                    style: const TextStyle(
-                      color: Color(0xFF0F172A),
+                Text(
+                  controller.etaHeadline,
+                  style: const TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontFamily: 'Inter',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (detail != null) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    detail,
+                    style: TextStyle(
+                      color: controller.etaError == null
+                          ? const Color(0xFF64748B)
+                          : const Color(0xFFB45309),
                       fontFamily: 'Inter',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
                     ),
-                    children: [
-                      TextSpan(
-                        text: order.estimatedArrivalTime,
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.timer_outlined,
+                      size: 14,
+                      color: Color(0xFF00685F),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        isWorking ? 'Durasi pengerjaan' : 'Durasi perjalanan',
                         style: const TextStyle(
-                          color: Color(0xFF00685F),
-                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF64748B),
+                          fontFamily: 'Inter',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                    Text(
+                      isWorking
+                          ? controller.workElapsedLabel()
+                          : controller.travelElapsedLabel,
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontFamily: 'Inter',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
@@ -485,27 +646,14 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: const Color(0xFFCCFBF1)),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  '• ',
-                  style: TextStyle(
-                    color: Color(0xFF00685F),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-                Text(
-                  order.estimatedMinutes,
-                  style: const TextStyle(
-                    color: Color(0xFF00685F),
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+            child: Text(
+              controller.etaMinutesLabel,
+              style: const TextStyle(
+                color: Color(0xFF00685F),
+                fontFamily: 'Inter',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],
@@ -540,14 +688,14 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                   border: Border.all(color: const Color(0xFF00685F), width: 2),
                 ),
                 child: ClipOval(
-                  child: Image.asset(
-                    order.cleanerAvatarPath,
+                  child: RemoteOrAssetImage(
+                    source: (order.cleanerPhotoUrl != null &&
+                            order.cleanerPhotoUrl!.isNotEmpty)
+                        ? order.cleanerPhotoUrl!
+                        : order.cleanerAvatarPath,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const Icon(
-                      Icons.person,
-                      size: 28,
-                      color: Color(0xFF00685F),
-                    ),
+                    width: 50,
+                    height: 50,
                   ),
                 ),
               ),
@@ -558,7 +706,9 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                   width: 13,
                   height: 13,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF10B981),
+                    color: order.hasFreshCleanerLocation(DateTime.now())
+                        ? const Color(0xFF10B981)
+                        : const Color(0xFF94A3B8),
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 2),
                   ),
@@ -583,31 +733,16 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                 const SizedBox(height: 3),
                 Row(
                   children: [
-                    const Icon(
-                      Icons.star_rounded,
-                      size: 15,
-                      color: Color(0xFFF59E0B),
-                    ),
-                    const SizedBox(width: 3),
-                    Text(
-                      '${order.cleanerRating}',
-                      style: const TextStyle(
-                        color: Color(0xFF0F172A),
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    if (order.cleanerCompletedBookings != null)
+                      Text(
+                        '${order.cleanerCompletedBookings} pesanan selesai',
+                        style: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontFamily: 'Inter',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w400,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '· ${order.cleanerCompletedTasks}',
-                      style: const TextStyle(
-                        color: Color(0xFF64748B),
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
                   ],
                 ),
               ],
@@ -648,6 +783,57 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                   ),
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWaitingCleanerCard() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: const Row(
+        children: [
+          CircleAvatar(
+            radius: 25,
+            backgroundColor: Color(0xFFE6FAF7),
+            child: Icon(
+              Icons.person_search_outlined,
+              color: Color(0xFF00685F),
+              size: 27,
+            ),
+          ),
+          SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Menunggu penugasan cleaner',
+                  style: TextStyle(
+                    color: Color(0xFF0F172A),
+                    fontFamily: 'Inter',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  'Profil cleaner akan tampil setelah admin melakukan penugasan.',
+                  style: TextStyle(
+                    color: Color(0xFF64748B),
+                    fontFamily: 'Inter',
+                    fontSize: 11.5,
+                    height: 1.35,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -721,18 +907,25 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
             final isLast = index == OrderStatusStage.values.length - 1;
 
             return InkWell(
-              onTap: () {
-                if (stage != OrderStatusStage.selesai) {
-                  _hasNavigatedToRating = false;
-                }
-                if (stage == OrderStatusStage.selesai) {
-                  controller.completeScheduledOrder();
-                } else {
-                  controller.setStage(stage);
-                }
-              },
+              onTap: order.backendBookingId != null
+                  ? null
+                  : () {
+                      if (stage != OrderStatusStage.selesai) {
+                        _hasNavigatedToRating = false;
+                      }
+                      if (stage == OrderStatusStage.selesai) {
+                        controller.completeScheduledOrder();
+                      } else {
+                        controller.setStage(stage);
+                        if (controller.canCalculateEta) {
+                          unawaited(controller.refreshEta());
+                        }
+                      }
+                    },
               child: _buildStageStepItem(
                 stage: stage,
+                description: controller.stageDescription(stage),
+                timeLabel: controller.stageTimeLabel(stage),
                 isCompleted: isCompleted,
                 isCurrent: isCurrent,
                 isLast: isLast,
@@ -746,6 +939,8 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
 
   Widget _buildStageStepItem({
     required OrderStatusStage stage,
+    required String description,
+    required String timeLabel,
     required bool isCompleted,
     required bool isCurrent,
     required bool isLast,
@@ -880,7 +1075,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          stage.description,
+                          description,
                           style: const TextStyle(
                             color: Color(0xFF475569),
                             fontFamily: 'Inter',
@@ -911,7 +1106,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                             ),
                           ),
                           Text(
-                            stage.timeLabel,
+                            timeLabel,
                             style: TextStyle(
                               color: isCompleted
                                   ? const Color(0xFF64748B)
@@ -925,7 +1120,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        stage.description,
+                        description,
                         style: TextStyle(
                           color: isCompleted
                               ? const Color(0xFF64748B)
@@ -943,7 +1138,21 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
     );
   }
 
-  Widget _buildSupportHelpCard(BuildContext context) {
+  Widget _buildSupportHelpCard(
+    BuildContext context,
+    ScheduledOrderModel order,
+  ) {
+    final showRefund =
+        order.backendBookingId != null &&
+        order.paymentMethod.toLowerCase() == 'qris' &&
+        order.paymentState == 'paid';
+    if (showRefund) {
+      return OutlinedButton.icon(
+        onPressed: () => openRefundChat(context, order.orderNumber),
+        icon: const Icon(Icons.support_agent_rounded, size: 20),
+        label: const Text('Ajukan pengembalian dana lewat WhatsApp CS'),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
@@ -987,7 +1196,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
           ),
           InkWell(
             onTap: () =>
-                _openWhatsApp(context, 'Admin CleanGo', '+62 811-2233-4455'),
+                _openWhatsApp(context, 'CS CleanGo', cleanGoSupportPhoneWa),
             borderRadius: BorderRadius.circular(12),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

@@ -1,21 +1,108 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/refresh_scroll_physics.dart';
+import '../../../shared/widgets/anchored_refresh_indicator.dart';
+import '../../../shared/widgets/app_dialog.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../../shared/widgets/app_sheet.dart';
+import '../../../shared/widgets/booking_price.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../../shared/widgets/chatbot_button.dart';
+import '../../../shared/widgets/user_avatar.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../../chatbot/pages/chatbot_page.dart';
 import '../../booking/controllers/booking_controller.dart';
+import '../../booking/data/customer_booking_api.dart';
 import '../../booking/pages/booking_page.dart';
+import '../../checkout/pages/pending_payment_page.dart';
 import '../../profile/controllers/profile_controller.dart';
 import '../../service/controllers/service_controller.dart';
+import '../../service/pages/service_list_page.dart';
 import '../controllers/order_controller.dart';
 import '../domain/models/order_model.dart';
+import '../widgets/hold_countdown_banner.dart';
 import 'history_order_detail_page.dart';
 import 'review_rating_page.dart';
+
+Future<void> showOrderReschedulePicker(
+  BuildContext context,
+  OrderController controller,
+) async {
+  if (!controller.canModifyScheduledOrder) {
+    AppNotice.show(
+      context,
+      'Perubahan tidak tersedia setelah petugas ditugaskan.',
+      type: AppNoticeType.error,
+    );
+    return;
+  }
+  final orderNumber = controller.scheduledOrder.orderNumber;
+  final now = DateTime.now();
+  final firstDate = DateUtils.dateOnly(now);
+  final lastDate = firstDate.add(const Duration(days: 30));
+  final current = controller.scheduledOrder.scheduledAt ?? now;
+  final initial = current.isBefore(firstDate)
+      ? firstDate
+      : current.isAfter(lastDate)
+      ? lastDate
+      : current;
+  final date = await showDatePicker(
+    context: context,
+    initialDate: initial,
+    firstDate: firstDate,
+    lastDate: lastDate,
+    helpText: 'Pilih tanggal baru',
+  );
+  if (date == null || !context.mounted) return;
+  final time = await showModalBottomSheet<String>(
+    context: context,
+    builder: (context) => SafeArea(
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(title: Text('Pilih jam baru')),
+          for (var hour = 8; hour <= 16; hour++)
+            ListTile(
+              title: Text('${hour.toString().padLeft(2, '0')}:00'),
+              enabled: !DateTime(
+                date.year,
+                date.month,
+                date.day,
+                hour,
+              ).isBefore(DateTime.now().add(const Duration(minutes: 60))),
+              onTap: () => Navigator.pop(
+                context,
+                '${hour.toString().padLeft(2, '0')}:00',
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+  if (time == null || !context.mounted) return;
+  final result =
+      controller.selectScheduledOrder(orderNumber) &&
+      await controller.rescheduleOrder(
+        DateTime(
+          date.year,
+          date.month,
+          date.day,
+          int.parse(time.split(':').first),
+        ),
+      );
+  if (!context.mounted) return;
+  AppNotice.show(
+    context,
+    result ? 'Jadwal pesanan berhasil diperbarui.' : 'Jadwal tidak tersedia atau petugas sudah ditugaskan. Muat ulang pesanan dan pilih jadwal lain.',
+    type: result ? AppNoticeType.success : AppNoticeType.error,
+  );
+}
 
 enum OrdersTab { scheduled, history }
 
@@ -35,11 +122,28 @@ class OrdersPage extends StatefulWidget {
 
 class _OrdersPageState extends State<OrdersPage> {
   late OrdersTab _selectedTab;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _selectedTab = widget.initialTab;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<OrderController>().loadFromApi();
+    });
+    _refreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      unawaited(context.read<OrderController>().loadFromApi());
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -61,9 +165,7 @@ class _OrdersPageState extends State<OrdersPage> {
   Widget build(BuildContext context) {
     final mediaQuery = MediaQuery.of(context);
     final bookingAddress = context.watch<BookingController>().address;
-    final scheduledAddress =
-        '${bookingAddress.street}, ${bookingAddress.city} '
-        '(${bookingAddress.landmark})';
+    final scheduledAddress = bookingAddress.fullAddress;
     final contentSideInset = ((mediaQuery.size.width - 480) / 2 + 16).clamp(
       16.0,
       double.infinity,
@@ -150,7 +252,8 @@ class _OrdersPageState extends State<OrdersPage> {
 
   void _handleNavigation(BuildContext context, int index) {
     if (index == 0) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      Navigator.of(context)
+          .pushNamedAndRemoveUntil(AppRoutes.home, (route) => false);
     } else if (index == 1) {
       Navigator.pushReplacementNamed(context, AppRoutes.services);
     } else if (index == 3) {
@@ -280,6 +383,118 @@ class _OrderTabButton extends StatelessWidget {
   }
 }
 
+class _PendingPaymentCard extends StatefulWidget {
+  const _PendingPaymentCard({
+    super.key,
+    required this.booking,
+    required this.onResume,
+    this.onCancel,
+  });
+  final CustomerBookingSummary booking;
+  final VoidCallback onResume;
+  final Future<void> Function()? onCancel;
+
+  @override
+  State<_PendingPaymentCard> createState() => _PendingPaymentCardState();
+}
+
+class _PendingPaymentCardState extends State<_PendingPaymentCard> {
+  Timer? _timer;
+  bool _canceling = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.booking.holdUntil != null) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        if (widget.booking.holdUntil!.isBefore(DateTime.now())) {
+          _timer?.cancel();
+          context.read<OrderController>().loadFromApi();
+        } else {
+          setState(() {});
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _handleCancel() async {
+    if (_canceling) return;
+    setState(() => _canceling = true);
+    try {
+      await widget.onCancel?.call();
+    } finally {
+      if (mounted) setState(() => _canceling = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    String countdown = '';
+    if (widget.booking.holdUntil != null) {
+      final diff = widget.booking.holdUntil!.difference(DateTime.now());
+      if (!diff.isNegative) {
+        final m = (diff.inSeconds ~/ 60).toString().padLeft(2, '0');
+        final s = (diff.inSeconds % 60).toString().padLeft(2, '0');
+        countdown = ' · Sisa $m:$s';
+      }
+    }
+    return Card(
+      child: ListTile(
+        title: const Text('Menunggu pembayaran'),
+        subtitle: Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 2,
+          children: [
+            Text(widget.booking.service),
+            BookingPrice(
+              finalLabel: BookingController.formatRupiah(
+                widget.booking.totalAmount,
+              ),
+              originalLabel: _discountOriginalLabel(
+                discountAmount: widget.booking.discountAmount,
+                servicePrice: widget.booking.servicePrice,
+                platformFee: widget.booking.platformFee,
+              ),
+              hasDiscount: widget.booking.discountAmount > 0,
+              fontSize: 13.5,
+              crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+            if (countdown.isNotEmpty) Text(countdown),
+          ],
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.booking.canCancel)
+              TextButton(
+                onPressed:
+                    widget.onCancel == null || _canceling
+                        ? null
+                        : _handleCancel,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.notification,
+                ),
+                child: const Text('Batalkan'),
+              ),
+            TextButton(
+              onPressed: _canceling ? null : widget.onResume,
+              child: const Text('Lanjutkan'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ScheduledOrdersView extends StatelessWidget {
   const _ScheduledOrdersView({
     required this.bottomSpacing,
@@ -295,63 +510,183 @@ class _ScheduledOrdersView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<OrderController>();
-    if (!controller.hasScheduledOrder) {
-      return ListView(
-        padding: EdgeInsets.fromLTRB(24, 54, 24, bottomSpacing),
-        children: const [
-          Icon(
-            Icons.event_available_rounded,
-            size: 68,
-            color: AppColors.primaryBorder,
-          ),
-          SizedBox(height: 16),
-          Text(
-            'Belum ada pesanan terjadwal',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: AppColors.slate900,
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
+    final pending = controller.pendingPayments;
+    if (!controller.hasScheduledOrder && pending.isEmpty) {
+      return AnchoredRefreshIndicator(
+        onRefresh: () => context.read<OrderController>().loadFromApi(),
+        child: ListView(
+          physics: refreshScrollPhysics,
+          padding: EdgeInsets.fromLTRB(24, 54, 24, bottomSpacing),
+          children: const [
+            Icon(
+              Icons.event_available_rounded,
+              size: 68,
+              color: AppColors.primaryBorder,
             ),
-          ),
-          SizedBox(height: 8),
-          Text(
-            'Pesanan baru dan layanan yang belum selesai akan tampil di sini.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: AppColors.slate500,
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 14,
-              height: 1.5,
+            SizedBox(height: 16),
+            Text(
+              'Belum ada pesanan terjadwal',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.slate900,
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
             ),
-          ),
-        ],
+            SizedBox(height: 8),
+            Text(
+              'Pesanan baru dan layanan yang belum selesai akan tampil di sini.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.slate500,
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 14,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
       );
     }
 
-    final scheduledOrder = controller.scheduledOrder;
-    final displayAddress = scheduledOrder.destinationAddress.isNotEmpty
-        ? scheduledOrder.destinationAddress
-        : address;
+    final orders = controller.scheduledOrders;
+    ScheduledOrderModel? holdOrder;
+    for (final order in orders) {
+      if (order.canCancel &&
+          order.holdUntil != null &&
+          order.holdUntil!.isAfter(DateTime.now())) {
+        holdOrder = order;
+        break;
+      }
+    }
+    final totalCount =
+        orders.length + pending.length + (holdOrder == null ? 0 : 1);
+    return AnchoredRefreshIndicator(
+      onRefresh: () => context.read<OrderController>().loadFromApi(),
+      child: ListView.separated(
+        physics: refreshScrollPhysics,
+        padding: EdgeInsets.fromLTRB(16, 20, 16, bottomSpacing),
+        itemCount: totalCount,
+        separatorBuilder: (_, _) => const SizedBox(height: 16),
+        itemBuilder: (context, index) {
+          if (holdOrder != null && index == 0) {
+            return HoldCountdownBanner(
+              holdUntil: holdOrder.holdUntil!,
+              onCancel: () =>
+                  _confirmHoldCancellation(context, controller, holdOrder!),
+            );
+          }
+          final offset = holdOrder == null ? 0 : 1;
+          if (index - offset < pending.length) {
+            final item = pending[index - offset];
+            return _PendingPaymentCard(
+              key: ValueKey(item.id),
+              booking: item,
+              onResume: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PendingPaymentPage(booking: item),
+                ),
+              ).then((_) => controller.loadFromApi()),
+              onCancel:
+                  item.canCancel
+                      ? () => _confirmPendingCancellation(
+                          context,
+                          controller,
+                          item,
+                        )
+                      : null,
+            );
+          }
+          final scheduledOrder = orders[index - offset - pending.length];
+          final displayAddress = scheduledOrder.destinationAddress.isNotEmpty
+              ? scheduledOrder.destinationAddress
+              : address;
+          return _ScheduledOrderCard(
+            key: ValueKey(scheduledOrder.orderNumber),
+            order: scheduledOrder,
+            address: displayAddress,
+            onTrackOrder: () {
+              if (controller.selectScheduledOrder(scheduledOrder.orderNumber)) {
+                onTrackOrder();
+              }
+            },
+            onReschedule: () {
+              if (controller.selectScheduledOrder(scheduledOrder.orderNumber)) {
+                _pickNewSchedule(context, controller);
+              }
+            },
+            onDetail: () {
+              if (controller.selectScheduledOrder(scheduledOrder.orderNumber)) {
+                _showScheduledDetail(
+                  context,
+                  controller,
+                  scheduledOrder,
+                  displayAddress,
+                );
+              }
+            },
+          );
+        },
+      ),
+    );
+  }
 
-    return ListView(
-      physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(16, 20, 16, bottomSpacing),
-      children: [
-        _ScheduledOrderCard(
-          order: scheduledOrder,
-          address: displayAddress,
-          onTrackOrder: onTrackOrder,
-          onReschedule: () => _pickNewSchedule(context, controller),
-          onDetail: () => _showScheduledDetail(
-            context,
-            controller,
-            scheduledOrder,
-            displayAddress,
-          ),
-        ),
-      ],
+  Future<void> _confirmHoldCancellation(
+    BuildContext context,
+    OrderController controller,
+    ScheduledOrderModel order,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: 'Batalkan pesanan?',
+        message: 'Pesanan dapat dibatalkan selama petugas belum ditugaskan.',
+        confirmLabel: 'Batalkan Pesanan',
+        cancelLabel: 'Kembali',
+        onConfirm: () => Navigator.pop(context, true),
+        isDestructive: true,
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final result =
+        controller.selectScheduledOrder(order.orderNumber) &&
+        await controller.cancelScheduledOrder();
+    if (!context.mounted) return;
+    AppNotice.show(
+      context,
+      result ? 'Pesanan berhasil dibatalkan.' : 'Pesanan tidak dapat dibatalkan. Muat ulang; petugas mungkin sudah ditugaskan.',
+      type: result ? AppNoticeType.success : AppNoticeType.error,
+    );
+  }
+
+  Future<void> _confirmPendingCancellation(
+    BuildContext context,
+    OrderController controller,
+    CustomerBookingSummary booking,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AppDialog(
+        title: 'Batalkan pesanan?',
+        message:
+            'Pesanan menunggu pembayaran akan dibatalkan dan dipindahkan ke Riwayat.',
+        confirmLabel: 'Batalkan Pesanan',
+        cancelLabel: 'Kembali',
+        onConfirm: () => Navigator.pop(context, true),
+        isDestructive: true,
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final result = await controller.cancelPendingPayment(booking.id);
+    if (!context.mounted) return;
+    AppNotice.show(
+      context,
+      result
+          ? 'Pesanan berhasil dibatalkan.'
+          : 'Pesanan tidak dapat dibatalkan. Muat ulang dan coba lagi.',
+      type: result ? AppNoticeType.success : AppNoticeType.error,
     );
   }
 
@@ -359,97 +694,38 @@ class _ScheduledOrdersView extends StatelessWidget {
     BuildContext context,
     OrderController controller,
   ) async {
-    if (!controller.canModifyScheduledOrder) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Jadwal tidak dapat diubah karena sudah melewati batas maksimal H-1.',
-          ),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-
-    final current =
-        controller.scheduledOrder.scheduledAt ??
-        DateTime.now().add(const Duration(days: 2));
-    final now = DateTime.now();
-    final firstDate = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).add(const Duration(days: 1));
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: current.isBefore(firstDate) ? firstDate : current,
-      firstDate: firstDate,
-      lastDate: DateTime.now().add(const Duration(days: 180)),
-      helpText: 'Pilih jadwal baru',
-      builder: (context, child) => Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: const ColorScheme.light(
-            primary: AppColors.primaryAction,
-          ),
-        ),
-        child: child!,
-      ),
-    );
-    if (picked == null || !context.mounted) return;
-    final result = controller.rescheduleOrder(
-      DateTime(
-        picked.year,
-        picked.month,
-        picked.day,
-        current.hour,
-        current.minute,
-      ),
-    );
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result
-              ? 'Jadwal pesanan berhasil diperbarui.'
-              : 'Jadwal tidak dapat diubah karena sudah melewati batas H-1.',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    await showOrderReschedulePicker(context, controller);
   }
 
   Future<void> _confirmCancellation(
     BuildContext context,
     OrderController controller,
   ) async {
+    final orderNumber = controller.scheduledOrder.orderNumber;
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Batalkan pesanan?'),
-        content: const Text(
-          'Pesanan yang dibatalkan akan dipindahkan ke Riwayat. Pembatalan hanya tersedia maksimal H-1.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Kembali'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-            child: const Text('Batalkan'),
-          ),
-        ],
+      builder: (context) => AppDialog(
+        title: 'Batalkan pesanan?',
+        message:
+            'Pesanan akan dipindahkan ke Riwayat. '
+            'Pembatalan tidak tersedia setelah cleaner ditugaskan.',
+        confirmLabel: 'Batalkan Pesanan',
+        onConfirm: () => Navigator.pop(context, true),
+        cancelLabel: 'Kembali',
+        isDestructive: true,
       ),
     );
     if (confirmed != true || !context.mounted) return;
-    final result = controller.cancelScheduledOrder();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result ? 'Pesanan dibatalkan dan dipindahkan ke Riwayat.' : 'Pesanan tidak dapat dibatalkan karena sudah melewati batas H-1.',
-        ),
-        behavior: SnackBarBehavior.floating,
-      ),
+    final result =
+        controller.selectScheduledOrder(orderNumber) &&
+        await controller.cancelScheduledOrder();
+    if (!context.mounted) return;
+    AppNotice.show(
+      context,
+      result
+          ? 'Pesanan dibatalkan dan dipindahkan ke Riwayat.'
+          : 'Pesanan tidak dapat dibatalkan karena cleaner sudah ditugaskan.',
+      type: result ? AppNoticeType.success : AppNoticeType.error,
     );
   }
 
@@ -471,182 +747,125 @@ class _ScheduledOrdersView extends StatelessWidget {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetContext) => Container(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.84,
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 42,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.slate200,
-                    borderRadius: BorderRadius.circular(99),
+      builder: (sheetContext) => AppSheet(
+        title: 'Detail Pesanan',
+        actions: Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: controller.canModifyScheduledOrder
+                    ? () {
+                        Navigator.pop(sheetContext);
+                        _pickNewSchedule(context, controller);
+                      }
+                    : null,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(46),
+                  foregroundColor: AppColors.primaryAction,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
+                child: const Text('Ubah Jadwal'),
               ),
-              const SizedBox(height: 18),
-              const Text(
-                'Detail Pesanan',
-                style: TextStyle(
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: controller.canCancelScheduledOrder
+                    ? () {
+                        Navigator.pop(sheetContext);
+                        _confirmCancellation(context, controller);
+                      }
+                    : null,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(46),
+                  foregroundColor: AppColors.notification,
+                  side: const BorderSide(color: AppColors.slate200),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: const Text('Batalkan Pesanan'),
+              ),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isSameDay ? 'Pesan Langsung Hari Ini' : 'Booking Terjadwal',
+              style: const TextStyle(
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: AppColors.slate900,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              isSameDay
+                  ? 'Cleaner diproses untuk datang pada hari yang sama. Jadwal tidak dapat diubah setelah cleaner ditugaskan.'
+                  : controller.modificationDeadlineLabel,
+              style: const TextStyle(
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 14,
+                height: 1.45,
+                color: AppColors.slate500,
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Divider(height: 1, color: AppColors.slate100),
+            ),
+            _ScheduledDetailRow(label: 'Layanan', value: order.serviceName),
+            _ScheduledDetailRow(label: 'No. Pesanan', value: order.orderNumber),
+            _ScheduledDetailRow(
+              label: 'Jadwal',
+              value: schedule == null
+                  ? 'Belum ditentukan'
+                  : _formatOrderSchedule(schedule),
+            ),
+            _ScheduledDetailRow(label: 'Alamat', value: address),
+            _ScheduledDetailRow(
+              label: 'Catatan',
+              value: order.note.trim().isEmpty
+                  ? 'Tidak ada catatan'
+                  : order.note,
+            ),
+            _ScheduledDetailRow(
+              label: 'Pembayaran',
+              value: order.paymentStatus,
+            ),
+            _ScheduledDetailRow(
+              label: 'Total',
+              value: order.price,
+              emphasized: true,
+            ),
+            const SizedBox(height: 12),
+            if (!controller.canModifyScheduledOrder)
+              Text(
+                isSameDay
+                    ? 'Pesanan hari ini tidak dapat dibatalkan atau diubah setelah diproses.'
+                    : 'Jadwal dapat diubah sebelum cleaner ditugaskan.',
+                style: const TextStyle(
+                  color: Color(0xFFB91C1C),
                   fontFamily: AppTheme.fontFamily,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.slate900,
+                  fontSize: 12.5,
+                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: isSameDay
-                      ? const Color(0xFFFFF7ED)
-                      : const Color(0xFFF0FDFA),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      isSameDay
-                          ? Icons.bolt_rounded
-                          : Icons.event_available_rounded,
-                      color: isSameDay
-                          ? const Color(0xFFEA580C)
-                          : AppColors.primaryAction,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            isSameDay
-                                ? 'Pesan Langsung Hari Ini'
-                                : 'Booking Terjadwal',
-                            style: const TextStyle(
-                              fontFamily: AppTheme.fontFamily,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.slate900,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            isSameDay
-                                ? 'Cleaner diproses untuk datang pada hari yang sama. Jadwal tidak dapat diubah setelah cleaner ditugaskan.'
-                                : controller.modificationDeadlineLabel,
-                            style: const TextStyle(
-                              fontFamily: AppTheme.fontFamily,
-                              fontSize: 12.5,
-                              height: 1.45,
-                              color: AppColors.slate500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              _ScheduledDetailRow(label: 'Layanan', value: order.serviceName),
-              _ScheduledDetailRow(
-                label: 'No. Pesanan',
-                value: order.orderNumber,
-              ),
-              _ScheduledDetailRow(
-                label: 'Jadwal',
-                value: schedule == null
-                    ? 'Belum ditentukan'
-                    : _formatOrderSchedule(schedule),
-              ),
-              _ScheduledDetailRow(label: 'Alamat', value: address),
-              _ScheduledDetailRow(
-                label: 'Catatan',
-                value: order.note.trim().isEmpty
-                    ? 'Tidak ada catatan'
-                    : order.note,
-              ),
-              _ScheduledDetailRow(
-                label: 'Pembayaran',
-                value: order.paymentStatus,
-              ),
-              _ScheduledDetailRow(
-                label: 'Total',
-                value: order.price,
-                emphasized: true,
-              ),
-              const SizedBox(height: 12),
-              if (!controller.canModifyScheduledOrder)
-                Text(
-                  isSameDay
-                      ? 'Pesanan hari ini tidak dapat dibatalkan atau diubah setelah diproses.'
-                      : 'Batas perubahan H-1 sudah lewat atau cleaner telah diberangkatkan.',
-                  style: const TextStyle(
-                    color: Color(0xFFB91C1C),
-                    fontFamily: AppTheme.fontFamily,
-                    fontSize: 12.5,
-                    height: 1.4,
-                  ),
-                ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: controller.canModifyScheduledOrder
-                          ? () {
-                              Navigator.pop(sheetContext);
-                              _pickNewSchedule(context, controller);
-                            }
-                          : null,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46),
-                        foregroundColor: AppColors.primaryAction,
-                      ),
-                      child: const Text('Ubah Jadwal'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: controller.canModifyScheduledOrder
-                          ? () {
-                              Navigator.pop(sheetContext);
-                              _confirmCancellation(context, controller);
-                            }
-                          : null,
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46),
-                        foregroundColor: Colors.red.shade700,
-                        side: BorderSide(color: Colors.red.shade200),
-                      ),
-                      child: const Text('Batalkan Pesanan'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _ScheduledOrderCard extends StatefulWidget {
+class _ScheduledOrderCard extends StatelessWidget {
   const _ScheduledOrderCard({
+    super.key,
     required this.order,
     required this.address,
     required this.onTrackOrder,
@@ -661,47 +880,20 @@ class _ScheduledOrderCard extends StatefulWidget {
   final VoidCallback onDetail;
 
   @override
-  State<_ScheduledOrderCard> createState() => _ScheduledOrderCardState();
-}
-
-class _ScheduledOrderCardState extends State<_ScheduledOrderCard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _progressController;
-
-  ScheduledOrderModel get order => widget.order;
-  String get address => widget.address;
-  VoidCallback get onTrackOrder => widget.onTrackOrder;
-  VoidCallback get onReschedule => widget.onReschedule;
-  VoidCallback get onDetail => widget.onDetail;
-
-  @override
-  void initState() {
-    super.initState();
-    _progressController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 6),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _progressController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final schedule = order.scheduledAt;
-    final isSameDay =
-        schedule != null &&
-        schedule.year == now.year &&
-        schedule.month == now.month &&
-        schedule.day == now.day;
-    final isScheduledBooking = schedule != null && !isSameDay;
+    final today = DateTime(now.year, now.month, now.day);
+    final serviceDay = schedule == null
+        ? null
+        : DateTime(schedule.year, schedule.month, schedule.day);
+    final isScheduledBooking =
+        order.stage == OrderStatusStage.dikonfirmasi &&
+        serviceDay != null &&
+        serviceDay.isAfter(today);
     final statusLabel = isScheduledBooking ? 'BOOKING TERJADWAL' : order.status;
     final headline = isScheduledBooking
-        ? _formatOrderSchedule(schedule)
+        ? _formatOrderSchedule(schedule!)
         : order.arrivalEstimate;
     final description = isScheduledBooking
         ? 'Pesanan sudah dikonfirmasi dan menunggu hari layanan.'
@@ -775,9 +967,14 @@ class _ScheduledOrderCardState extends State<_ScheduledOrderCard>
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  isScheduledBooking
+                  isScheduledBooking ||
+                          order.stage == OrderStatusStage.dikonfirmasi
                       ? Icons.event_available_outlined
-                      : Icons.directions_bike_outlined,
+                      : order.stage == OrderStatusStage.dalamPerjalanan
+                      ? Icons.directions_bike_outlined
+                      : order.stage == OrderStatusStage.sedangDikerjakan
+                      ? Icons.cleaning_services_outlined
+                      : Icons.person_pin_circle_outlined,
                   color: AppColors.primaryAction,
                   size: 24,
                 ),
@@ -800,18 +997,11 @@ class _ScheduledOrderCardState extends State<_ScheduledOrderCard>
                     const Positioned.fill(
                       child: ColoredBox(color: Color(0xFFD9EFED)),
                     ),
-                    AnimatedBuilder(
-                      animation: _progressController,
-                      builder: (context, _) => FractionallySizedBox(
-                        widthFactor:
-                            order.progress.clamp(0.0, 1.0) *
-                            Curves.easeInOut.transform(
-                              _progressController.value,
-                            ),
-                        alignment: Alignment.centerLeft,
-                        child: const SizedBox.expand(
-                          child: ColoredBox(color: Color(0xFF00685F)),
-                        ),
+                    FractionallySizedBox(
+                      widthFactor: order.progress.clamp(0.0, 1.0),
+                      alignment: Alignment.centerLeft,
+                      child: const SizedBox.expand(
+                        child: ColoredBox(color: Color(0xFF00685F)),
                       ),
                     ),
                   ],
@@ -856,14 +1046,14 @@ class _ScheduledOrderCardState extends State<_ScheduledOrderCard>
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(
-                    order.price,
-                    style: const TextStyle(
-                      color: AppColors.primaryAction,
-                      fontFamily: AppTheme.fontFamily,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
+                  BookingPrice(
+                    finalLabel: order.price,
+                    originalLabel: _discountOriginalLabel(
+                      discountAmount: order.discountAmount,
+                      servicePrice: order.servicePrice,
+                      platformFee: order.platformFee,
                     ),
+                    hasDiscount: order.discountAmount > 0,
                   ),
                   Text(
                     order.paymentStatus,
@@ -907,7 +1097,12 @@ class _ScheduledOrderCardState extends State<_ScheduledOrderCard>
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: isScheduledBooking ? onReschedule : onTrackOrder,
+                  onPressed:
+                      (order.backendBookingId != null
+                          ? order.canReschedule
+                          : isScheduledBooking)
+                      ? onReschedule
+                      : onTrackOrder,
                   icon: Icon(
                     isScheduledBooking
                         ? Icons.edit_calendar_outlined
@@ -923,7 +1118,11 @@ class _ScheduledOrderCardState extends State<_ScheduledOrderCard>
                     ),
                   ),
                   label: Text(
-                    isScheduledBooking ? 'Ganti Jadwal' : 'Lacak Pesanan',
+                    (order.backendBookingId != null
+                            ? order.canReschedule
+                            : isScheduledBooking)
+                        ? 'Ganti Jadwal'
+                        : 'Lacak Pesanan',
                   ),
                 ),
               ),
@@ -975,7 +1174,7 @@ class _ScheduledDetailRow extends StatelessWidget {
               label,
               style: const TextStyle(
                 fontFamily: AppTheme.fontFamily,
-                fontSize: 12.5,
+                fontSize: 14,
                 color: AppColors.slate500,
               ),
             ),
@@ -984,10 +1183,10 @@ class _ScheduledDetailRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              textAlign: TextAlign.right,
+              textAlign: TextAlign.left,
               style: TextStyle(
                 fontFamily: AppTheme.fontFamily,
-                fontSize: emphasized ? 15 : 13,
+                fontSize: emphasized ? 18 : 14,
                 fontWeight: emphasized ? FontWeight.w700 : FontWeight.w600,
                 color: emphasized
                     ? AppColors.primaryAction
@@ -1000,6 +1199,16 @@ class _ScheduledDetailRow extends StatelessWidget {
       ),
     );
   }
+}
+
+String _discountOriginalLabel({
+  required int discountAmount,
+  required int servicePrice,
+  required int platformFee,
+}) {
+  // Harga asal hanya dari data backend; default model (300000) tidak dipakai.
+  if (discountAmount <= 0 || servicePrice <= 0) return '';
+  return BookingController.formatRupiah(servicePrice + platformFee);
 }
 
 String _formatOrderSchedule(DateTime value) {
@@ -1031,14 +1240,17 @@ class _OrderHistoryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final history = context.watch<OrderController>().historyOrders;
-    return ListView.separated(
-      physics: const BouncingScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(16, 20, 16, bottomSpacing),
-      itemCount: history.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 14),
-      itemBuilder: (context, index) {
-        return _HistoryOrderCard(order: history[index]);
-      },
+    return AnchoredRefreshIndicator(
+      onRefresh: () => context.read<OrderController>().loadFromApi(),
+      child: ListView.separated(
+        physics: refreshScrollPhysics,
+        padding: EdgeInsets.fromLTRB(16, 20, 16, bottomSpacing),
+        itemCount: history.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 14),
+        itemBuilder: (context, index) {
+          return _HistoryOrderCard(order: history[index]);
+        },
+      ),
     );
   }
 }
@@ -1050,8 +1262,8 @@ class _HistoryOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isCancelled = order.status == 'DIBATALKAN';
-    final profileAvatar = context.watch<ProfileController>().avatarAsset;
+    final isCancelled = order.isCancelled;
+    final profileAvatar = context.watch<ProfileController>().avatarUrl;
     return _OrderSurface(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -1123,24 +1335,7 @@ class _HistoryOrderCard extends StatelessWidget {
             ),
             child: Row(
               children: [
-                ClipOval(
-                  child: Image.asset(
-                    profileAvatar,
-                    width: 30,
-                    height: 30,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      width: 30,
-                      height: 30,
-                      color: const Color(0xFFE8FAF7),
-                      child: const Icon(
-                        Icons.person_outline_rounded,
-                        size: 17,
-                        color: AppColors.primaryAction,
-                      ),
-                    ),
-                  ),
-                ),
+                UserAvatar(source: profileAvatar, size: 30),
                 const SizedBox(width: 9),
                 Expanded(
                   child: Text(
@@ -1154,15 +1349,15 @@ class _HistoryOrderCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                Text(
-                  order.price,
-                  style: const TextStyle(
-                    color: AppColors.primaryAction,
-                    fontFamily: AppTheme.fontFamily,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    height: 1.35,
+                BookingPrice(
+                  finalLabel: order.price,
+                  originalLabel: _discountOriginalLabel(
+                    discountAmount: order.discountAmount,
+                    servicePrice: order.servicePrice,
+                    platformFee: order.platformFee,
                   ),
+                  hasDiscount: order.discountAmount > 0,
+                  fontSize: 15,
                 ),
               ],
             ),
@@ -1190,11 +1385,11 @@ class _HistoryOrderCard extends StatelessWidget {
                         size: 17,
                         color: Color(0xFFF59E0B),
                       ),
-                      label: const Text(
-                        'Beri Ulasan',
+                      label: Text(
+                        order.hasReview ? 'Edit Ulasan' : 'Beri Ulasan',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontFamily: AppTheme.fontFamily,
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -1312,8 +1507,13 @@ class _HistoryOrderCard extends StatelessWidget {
       MaterialPageRoute<void>(
         builder: (_) => ReviewRatingPage(
           orderId: order.orderId,
+          bookingId: order.backendBookingId,
           serviceName: order.serviceName,
           serviceImagePath: order.serviceAssetPath,
+          initialRating: order.hasReview ? (order.rating?.round() ?? 5) : null,
+          initialComment: order.review?.comment ?? '',
+          initialPhotos: order.review?.photos ?? const [],
+          isEdit: order.hasReview,
         ),
       ),
     );
@@ -1323,6 +1523,14 @@ class _HistoryOrderCard extends StatelessWidget {
     final targetService = context
         .read<ServiceController>()
         .findServiceForHistory(order.serviceName);
+    if (targetService == null) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const ServiceListPage(),
+        ),
+      );
+      return;
+    }
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => BookingPage(service: targetService),
@@ -1339,28 +1547,11 @@ class _ServiceVisual extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isImage = assetPath.endsWith('.jpeg') || assetPath.endsWith('.jpg');
-
     return SizedBox.square(
       dimension: size,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
-        child: isImage
-            ? Image.asset(assetPath, fit: BoxFit.cover)
-            : ColoredBox(
-                color: const Color(0xFFE8FAF7),
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: SvgPicture.asset(
-                    assetPath,
-                    fit: BoxFit.contain,
-                    colorFilter: const ColorFilter.mode(
-                      AppColors.primaryAction,
-                      BlendMode.srcIn,
-                    ),
-                  ),
-                ),
-              ),
+        child: RemoteOrAssetImage(source: assetPath, fit: BoxFit.cover),
       ),
     );
   }

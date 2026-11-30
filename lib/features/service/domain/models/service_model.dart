@@ -13,6 +13,8 @@ class ServiceModel {
     this.detail,
     this.popularity = 0,
     this.releaseOrder = 0,
+    this.reviewCount = 0,
+    this.durationMinutes,
   }) : assert(imagePath != null || iconPath != null);
 
   final String id;
@@ -28,6 +30,8 @@ class ServiceModel {
   final ServiceDetailModel? detail;
   final int popularity;
   final int releaseOrder;
+  final int reviewCount;
+  final int? durationMinutes;
 }
 
 class ServiceDetailModel {
@@ -56,6 +60,7 @@ class ServiceReviewModel {
     required this.comment,
     required this.rating,
     required this.date,
+    this.avatarUrl,
     this.imagePaths = const [],
   });
 
@@ -63,5 +68,6 @@ class ServiceReviewModel {
   final String comment;
   final int rating;
   final String date;
+  final String? avatarUrl;
   final List<String> imagePaths;
 }

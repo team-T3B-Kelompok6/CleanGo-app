@@ -153,64 +153,86 @@ class BookingTimeSelector extends StatelessWidget {
     required this.options,
     required this.selectedTime,
     required this.onTimeSelected,
+    this.isTimeAvailable,
+    this.slotReason,
   });
 
   final List<String> options;
   final String selectedTime;
   final ValueChanged<String> onTimeSelected;
+  final bool Function(String)? isTimeAvailable;
+  final String? Function(String)? slotReason;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: options.indexed
-          .map((entry) {
-            final index = entry.$1;
-            final time = entry.$2;
-            final isSelected = time == selectedTime;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Wrap(
+          spacing: 9,
+          runSpacing: 9,
+          children: options
+              .map((time) {
+                final enabled = isTimeAvailable?.call(time) ?? true;
+                final isSelected = enabled && time == selectedTime;
+                final reason = slotReason?.call(time);
 
-            return Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(left: index == 0 ? 0 : 9),
-                child: Semantics(
-                  button: true,
-                  selected: isSelected,
-                  label: 'Pilih jam $time',
-                  child: Material(
-                    color: isSelected ? AppColors.primary : Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      onTap: () => onTimeSelected(time),
+                return SizedBox(
+                  width: (constraints.maxWidth - 18) / 3,
+                  child: Semantics(
+                    button: true,
+                    enabled: enabled,
+                    selected: isSelected,
+                    excludeSemantics: true,
+                    label: enabled ? 'Pilih jam $time' : 'Jam $time tidak tersedia${reason == null ? '' : ', $reason'}',
+                    onTap: enabled ? () => onTimeSelected(time) : null,
+                    child: Material(
+                      color: !enabled
+                          ? AppColors.slate100
+                          : isSelected
+                          ? AppColors.primary
+                          : Colors.white,
                       borderRadius: BorderRadius.circular(12),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        height: 48,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
+                      child: Opacity(
+                        opacity: !enabled ? 0.55 : 1.0,
+                        child: InkWell(
+                          onTap: enabled ? () => onTimeSelected(time) : null,
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isSelected
-                                ? AppColors.primary
-                                : AppColors.slate200,
-                          ),
-                        ),
-                        child: Text(
-                          time,
-                          style: TextStyle(
-                            color: isSelected
-                                ? Colors.white
-                                : AppColors.slate600,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            height: 48,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: !enabled
+                                    ? AppColors.slate200
+                                    : isSelected
+                                    ? AppColors.primary
+                                    : AppColors.slate200,
+                              ),
+                            ),
+                            child: Text(
+                              time,
+                              style: TextStyle(
+                                color: !enabled
+                                    ? AppColors.slate400
+                                    : isSelected
+                                    ? Colors.white
+                                    : AppColors.slate600,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
-            );
-          })
-          .toList(growable: false),
+                );
+              })
+              .toList(growable: false),
+        );
+      },
     );
   }
 }
@@ -258,24 +280,25 @@ class CleaningAddressCard extends StatelessWidget {
                     color: AppColors.primary,
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8FAF7),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      address.label,
-                      style: const TextStyle(
-                        color: AppColors.primary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
+                  if (address.label.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8FAF7),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        address.label,
+                        style: const TextStyle(
+                          color: AppColors.primary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
                   const Spacer(),
                   SvgPicture.asset(
                     'assets/icons/detail_chevron.svg',
@@ -286,24 +309,30 @@ class CleaningAddressCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                address.street,
-                style: const TextStyle(
-                  color: AppColors.slate900,
+                address.fullAddress.isEmpty
+                    ? 'Belum ada alamat. Ketuk untuk memilih atau menambah alamat.'
+                    : address.fullAddress,
+                style: TextStyle(
+                  color: address.fullAddress.isEmpty
+                      ? AppColors.slate500
+                      : AppColors.slate900,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                   height: 1.5,
                 ),
               ),
-              const SizedBox(height: 5),
-              Text(
-                '${address.city} (${address.landmark})',
-                style: const TextStyle(
-                  color: AppColors.slate500,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w400,
-                  height: 1.55,
+              if (address.landmark.trim().isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text(
+                  address.landmark,
+                  style: const TextStyle(
+                    color: AppColors.slate500,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w400,
+                    height: 1.55,
+                  ),
                 ),
-              ),
+              ],
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 13),
                 child: Divider(height: 1, color: AppColors.slate100),

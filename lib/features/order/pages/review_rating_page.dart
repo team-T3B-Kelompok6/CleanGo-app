@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/camera_access.dart';
+import '../../../shared/widgets/app_camera_preview.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../../shared/widgets/photo_crop.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
+import '../../booking/domain/models/review_photo_model.dart';
 import '../controllers/order_controller.dart';
 import '../controllers/review_draft_controller.dart';
 import 'orders_page.dart';
@@ -10,25 +17,48 @@ class ReviewRatingPage extends StatefulWidget {
   const ReviewRatingPage({
     super.key,
     this.orderId = '#CG-82910',
+    this.bookingId,
     this.serviceName = 'Deep Cleaning',
-    this.serviceImagePath = 'assets/images/service_deep_cleaning.jpeg',
+    this.serviceImagePath = 'assets/icons/service_placeholder.svg',
+    this.initialRating,
+    this.initialComment = '',
+    this.initialPhotos = const [],
+    this.isEdit = false,
   });
 
   final String orderId;
+  final String? bookingId;
   final String serviceName;
   final String serviceImagePath;
+  final int? initialRating;
+  final String initialComment;
+  final List<ReviewPhotoModel> initialPhotos;
+  final bool isEdit;
 
   @override
   State<ReviewRatingPage> createState() => _ReviewRatingPageState();
 }
 
 class _ReviewRatingPageState extends State<ReviewRatingPage> {
-  final ReviewDraftController _draft = ReviewDraftController();
+  late final ReviewDraftController _draft;
   final TextEditingController _reviewController = TextEditingController();
+  bool _isSubmitted = false;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft = ReviewDraftController(initialPhotos: widget.initialPhotos);
+    final rating = widget.initialRating;
+    if (rating != null) _draft.selectRating(rating);
+    if (widget.initialComment.trim().isNotEmpty) {
+      _reviewController.text = widget.initialComment;
+    }
+  }
 
   int get _selectedRating => _draft.selectedRating;
   List<String> get _selectedChips => _draft.selectedChips;
-  List<String> get _attachedPhotos => _draft.attachedPhotos;
+  List<ReviewPhotoModel> get _attachedPhotos => _draft.photos;
   List<String> get _availableChips => ReviewDraftController.availableChips;
 
   @override
@@ -43,35 +73,167 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
     setState(() => _draft.toggleChip(chip));
   }
 
-  void _addMockPhoto() {
-    if (!_draft.addMockPhoto()) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Maksimal 3 foto yang dapat dilampirkan.',
-            style: TextStyle(fontFamily: 'Inter'),
-          ),
-          duration: Duration(seconds: 2),
-        ),
+  Future<void> _pickPhoto() async {
+    if (_attachedPhotos.length >= ReviewDraftController.maxPhotos) {
+      AppNotice.show(
+        context,
+        'Maksimal 3 foto yang dapat dilampirkan.',
+        type: AppNoticeType.error,
       );
       return;
     }
-
-    setState(() {});
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Foto hasil pengerjaan #${_attachedPhotos.length} berhasil ditambahkan!',
-          style: const TextStyle(fontFamily: 'Inter'),
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Ambil dari kamera'),
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pilih dari galeri'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+          ],
         ),
-        duration: const Duration(seconds: 2),
       ),
     );
+    if (!mounted || source == null) return;
+
+    if (source == ImageSource.camera) {
+      final status = await ensureCameraPermission();
+      if (!mounted) return;
+      if (status == CameraPermissionStatus.permanentlyDenied) {
+        final openSettings = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Izin kamera'),
+            content: const Text(
+              'Akses kamera diblokir secara permanen. Buka pengaturan aplikasi untuk mengaktifkannya.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Buka pengaturan'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (openSettings == true) {
+          await openAppSettings();
+          if (!mounted) return;
+        }
+        return;
+      }
+      if (status == CameraPermissionStatus.denied) {
+        AppNotice.show(
+          context,
+          'Akses kamera ditolak. Anda tetap dapat memilih foto dari galeri.',
+          type: AppNoticeType.error,
+        );
+        return;
+      }
+    }
+
+    XFile? picked;
+    if (source == ImageSource.camera) {
+      picked = await Navigator.push<XFile?>(
+        context,
+        MaterialPageRoute(builder: (_) => const AppCameraPreviewPage()),
+      );
+    } else {
+      try {
+        picked = await ImagePicker().pickImage(
+          source: source,
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 82,
+        );
+      } on PlatformException catch (e) {
+        if (!mounted) return;
+        _showCameraError(e.code);
+        return;
+      }
+    }
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    if (bytes.length > 2 * 1024 * 1024) {
+      AppNotice.show(
+        context,
+        'Ukuran foto maksimal 2 MB.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    final type = _imageType(picked);
+    if (type == null) {
+      AppNotice.show(
+        context,
+        'Format foto harus JPEG, PNG, atau WebP.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    final Uint8List? selected;
+    try {
+      selected = await showPhotoCrop(context, bytes, allowOriginal: true);
+    } catch (_) {
+      if (!mounted) return;
+      AppNotice.show(context, 'Foto gagal dibuka.', type: AppNoticeType.error);
+      return;
+    }
+    if (!mounted || selected == null) return;
+    final photo = ReviewPhotoModel(
+      bytes: selected,
+      contentType: identical(selected, bytes) ? type : 'image/png',
+    );
+    if (!_draft.addPhoto(photo)) {
+      AppNotice.show(
+        context,
+        'Maksimal 3 foto yang dapat dilampirkan.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    setState(() {});
+  }
+
+  void _showCameraError(String code) {
+    AppNotice.show(context, switch (code) {
+      'camera_access_denied' =>
+        'Akses kamera ditolak. Aktifkan di pengaturan aplikasi.',
+      'image_source_not_available' =>
+        'Kamera tidak tersedia pada perangkat ini.',
+      _ => 'Gagal mengambil foto. Coba lagi.',
+    }, type: AppNoticeType.error);
+  }
+
+  String? _imageType(XFile file) {
+    final type = file.mimeType?.toLowerCase();
+    if (type == 'image/jpeg' || type == 'image/png' || type == 'image/webp') {
+      return type;
+    }
+    final name = file.name.toLowerCase();
+    if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+    if (name.endsWith('.png')) return 'image/png';
+    if (name.endsWith('.webp')) return 'image/webp';
+    return null;
   }
 
   void _removePhoto(int index) {
     setState(() => _draft.removePhoto(index));
+    AppNotice.show(context, 'Foto berhasil dihapus.');
   }
 
   void _navigateToHistoryOrders(BuildContext context) {
@@ -83,94 +245,43 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
     );
   }
 
-  void _submitReview() {
+  Future<void> _submitReview() async {
+    if (_isSubmitted || _isSubmitting) return;
+    setState(() => _isSubmitting = true);
+    FocusManager.instance.primaryFocus?.unfocus();
     final orderController = context.read<OrderController>();
-    orderController.submitReview(
+    final success = await orderController.submitReview(
       orderId: widget.orderId,
       rating: _selectedRating,
       tags: _draft.selectedChips,
       comment: _reviewController.text.trim(),
-      photos: _draft.attachedPhotos,
+      photos: _draft.photos,
+      removedPhotoIds: _draft.removedPhotoIds,
     );
 
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          contentPadding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFE6FAF7),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.check_circle_rounded,
-                  color: Color(0xFF00685F),
-                  size: 38,
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Terima Kasih!',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Ulasan dan rating Anda sangat berarti untuk membantu kami menjaga kualitas layanan CleanGo.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  color: Color(0xFF64748B),
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.of(dialogCtx).pop();
-                    _navigateToHistoryOrders(context);
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF00685F),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: const Text(
-                    'Selesai',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+    if (!success) {
+      AppNotice.show(
+        context,
+        orderController.reviewSubmissionError ??
+            'Ulasan belum dapat disimpan. Coba lagi.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    _isSubmitted = true;
+    final photoWarning = orderController.reviewPhotoUploadFailed;
+    AppNotice.show(
+      context,
+      photoWarning
+          ? 'Ulasan tersimpan, tetapi sebagian foto gagal diunggah. Coba lagi lewat Edit Ulasan.'
+          : widget.isEdit
+          ? 'Ulasan berhasil diperbarui.'
+          : 'Ulasan berhasil dikirim. Terima kasih atas penilaian Anda.',
+      type: photoWarning ? AppNoticeType.error : AppNoticeType.success,
     );
+    _navigateToHistoryOrders(context);
   }
 
   @override
@@ -284,7 +395,6 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
   }
 
   Widget _buildServiceCard() {
-    final isSvg = widget.serviceImagePath.toLowerCase().endsWith('.svg');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
@@ -306,32 +416,10 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
             child: SizedBox(
               width: 56,
               height: 56,
-              child: isSvg
-                  ? ColoredBox(
-                      color: const Color(0xFFE8FAF7),
-                      child: Padding(
-                        padding: const EdgeInsets.all(13),
-                        child: SvgPicture.asset(
-                          widget.serviceImagePath,
-                          colorFilter: const ColorFilter.mode(
-                            Color(0xFF00685F),
-                            BlendMode.srcIn,
-                          ),
-                        ),
-                      ),
-                    )
-                  : Image.asset(
-                      widget.serviceImagePath,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: const Color(0xFFE8FAF7),
-                        child: const Icon(
-                          Icons.cleaning_services_outlined,
-                          size: 26,
-                          color: Color(0xFF00685F),
-                        ),
-                      ),
-                    ),
+              child: RemoteOrAssetImage(
+                source: widget.serviceImagePath,
+                fit: BoxFit.cover,
+              ),
             ),
           ),
           const SizedBox(width: 14),
@@ -401,40 +489,34 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
             children: List.generate(5, (index) {
               final starIndex = index + 1;
               final isFilled = starIndex <= _selectedRating;
-              return GestureDetector(
-                onTap: () {
-                  setState(() => _draft.selectRating(starIndex));
-                },
-                behavior: HitTestBehavior.opaque,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: Icon(
-                    Icons.star_rounded,
-                    size: 38,
-                    color: isFilled
-                        ? const Color(0xFFF59E0B)
-                        : const Color(0xFFCBD5E1),
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() => _draft.selectRating(starIndex));
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Icon(
+                      Icons.star_rounded,
+                      size: 38,
+                      color: isFilled
+                          ? const Color(0xFFF59E0B)
+                          : const Color(0xFFCBD5E1),
+                    ),
                   ),
                 ),
               );
             }),
           ),
           const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF0FDFA),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFF2DD4BF), width: 1.2),
-            ),
-            child: Text(
-              _ratingLabel,
-              style: const TextStyle(
-                color: Color(0xFF0F766E),
-                fontFamily: 'Inter',
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
+          Text(
+            _ratingLabel,
+            style: const TextStyle(
+              color: Color(0xFF00685F),
+              fontFamily: 'Inter',
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
@@ -495,7 +577,11 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
                     ),
                   ),
                   child: Text(
-                    chip,
+                    chip
+                        .replaceAll(' ✨', '')
+                        .replaceAll(' ⏰', '')
+                        .replaceAll(' 😊', '')
+                        .replaceAll(' 📦', ''),
                     style: TextStyle(
                       color: isSelected
                           ? Colors.white
@@ -594,6 +680,21 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
     );
   }
 
+  Widget _photoThumbnail(ReviewPhotoModel photo) {
+    final bytes = photo.bytes;
+    if (bytes != null) {
+      return Image.memory(bytes, fit: BoxFit.cover);
+    }
+    final url = photo.url;
+    if (url != null && url.isNotEmpty) {
+      return RemoteOrAssetImage(source: url, fit: BoxFit.cover);
+    }
+    return const ColoredBox(
+      color: Color(0xFFE8FAF7),
+      child: Icon(Icons.image_not_supported_outlined),
+    );
+  }
+
   Widget _buildPhotoAttachmentCard() {
     return Container(
       width: double.infinity,
@@ -622,13 +723,23 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 4),
+          const Text(
+            'Foto akan terlihat oleh pelanggan lain.',
+            style: TextStyle(
+              color: Color(0xFF64748B),
+              fontFamily: 'Inter',
+              fontSize: 11.5,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // Tombol dashed "Tambah"
               GestureDetector(
-                onTap: _addMockPhoto,
+                onTap: _pickPhoto,
                 child: CustomPaint(
                   painter: _DashedRectPainter(
                     color: const Color(0xFF94A3B8),
@@ -691,10 +802,7 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
                               ),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(11),
-                                child: Image.asset(
-                                  _attachedPhotos[index],
-                                  fit: BoxFit.cover,
-                                ),
+                                child: _photoThumbnail(_attachedPhotos[index]),
                               ),
                             ),
                             Positioned(
@@ -750,7 +858,7 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
           width: double.infinity,
           height: 52,
           child: ElevatedButton(
-            onPressed: _submitReview,
+            onPressed: _isSubmitting ? null : _submitReview,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF00685F),
               foregroundColor: Colors.white,
@@ -759,13 +867,13 @@ class _ReviewRatingPageState extends State<ReviewRatingPage> {
               ),
               elevation: 0,
             ),
-            child: const Row(
+            child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(Icons.send_rounded, size: 18),
                 SizedBox(width: 8),
                 Text(
-                  'Kirim Review',
+                  widget.isEdit ? 'Simpan Perubahan' : 'Kirim Review',
                   style: TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 15,

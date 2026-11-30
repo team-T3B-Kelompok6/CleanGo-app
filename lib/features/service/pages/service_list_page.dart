@@ -4,6 +4,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/refresh_scroll_physics.dart';
+import '../../../shared/widgets/anchored_refresh_indicator.dart';
+import '../../../shared/widgets/app_sheet.dart';
 import '../../../core/constants/app_routes.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../../shared/widgets/chatbot_button.dart';
@@ -23,6 +26,15 @@ class ServiceListPage extends StatefulWidget {
 
 class _ServiceListPageState extends State<ServiceListPage> {
   ServiceSort? _selectedSort;
+
+  @override
+  void initState() {
+    super.initState();
+    // Pull the newest catalogue (photos, prices, categories) on every visit.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<ServiceController>().refreshServices();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,36 +69,47 @@ class _ServiceListPageState extends State<ServiceListPage> {
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: SafeArea(
                   bottom: false,
-                  child: CustomScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    slivers: [
-                      SliverToBoxAdapter(
-                        child: _ServiceListHeader(
-                          filters: ServiceController.filters,
-                          selectedFilter: serviceController.selectedFilter,
-                          searchQuery: serviceController.searchQuery,
-                          serviceCount: services.length,
-                          onFilterSelected: serviceController.selectFilter,
-                          onSearchChanged: serviceController.updateSearchQuery,
-                          onSortTap: _showSortOptions,
+                  child: AnchoredRefreshIndicator(
+                    onRefresh: () =>
+                        context.read<ServiceController>().refreshServices(),
+                    child: CustomScrollView(
+                      physics: refreshScrollPhysics,
+                      slivers: [
+                        SliverToBoxAdapter(
+                          child: _ServiceListHeader(
+                            filters: serviceController.filterOptions,
+                            selectedFilter: serviceController.selectedFilter,
+                            searchQuery: serviceController.searchQuery,
+                            serviceCount: services.length,
+                            onFilterSelected: serviceController.selectFilter,
+                            onSearchChanged:
+                                serviceController.updateSearchQuery,
+                            onSortTap: _showSortOptions,
+                          ),
                         ),
-                      ),
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(16, 0, 16, bottomSpacing),
-                        sliver: SliverList.separated(
-                          itemCount: services.length,
-                          itemBuilder: (context, index) {
-                            final service = services[index];
-                            return ServiceCard(
-                              service: service,
-                              onTap: () => _openServiceDetail(context, service),
-                            );
-                          },
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 14),
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            0,
+                            16,
+                            bottomSpacing,
+                          ),
+                          sliver: SliverList.separated(
+                            itemCount: services.length,
+                            itemBuilder: (context, index) {
+                              final service = services[index];
+                              return ServiceCard(
+                                service: service,
+                                onTap: () =>
+                                    _openServiceDetail(context, service),
+                              );
+                            },
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 14),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -106,7 +129,8 @@ class _ServiceListPageState extends State<ServiceListPage> {
           showOrderBadge: false,
           onDestinationSelected: (index) {
             if (index == 0) {
-              Navigator.of(context).popUntil((route) => route.isFirst);
+              Navigator.of(context)
+                  .pushNamedAndRemoveUntil(AppRoutes.home, (route) => false);
             } else if (index == 2) {
               Navigator.pushNamed(context, AppRoutes.orders);
             } else if (index == 3) {
@@ -356,38 +380,12 @@ class _SortBottomSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
+    return AppSheet(
+      title: 'Urutkan layanan',
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SizedBox(height: 10),
-          Center(
-            child: Container(
-              width: 42,
-              height: 4,
-              decoration: BoxDecoration(
-                color: AppColors.slate200,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-          ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 20, 20, 10),
-            child: Text(
-              'Urutkan layanan',
-              style: TextStyle(
-                color: AppColors.slate900,
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                height: 1.35,
-              ),
-            ),
-          ),
           ...ServiceSort.values.map(
             (sort) => _SortOption(
               sort: sort,
@@ -395,7 +393,6 @@ class _SortBottomSheet extends StatelessWidget {
               onTap: () => Navigator.pop(context, sort),
             ),
           ),
-          SizedBox(height: 12 + MediaQuery.viewPaddingOf(context).bottom),
         ],
       ),
     );
@@ -420,7 +417,7 @@ class _SortOption extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+          padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
             children: [
               Expanded(

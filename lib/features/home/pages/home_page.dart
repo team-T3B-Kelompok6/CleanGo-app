@@ -8,22 +8,113 @@ import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/refresh_scroll_physics.dart';
+import '../../../shared/widgets/anchored_refresh_indicator.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../../shared/widgets/chatbot_button.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../../chatbot/pages/chatbot_page.dart';
 import '../data/home_data.dart';
 import '../domain/models/popular_service_model.dart';
 import '../domain/models/service_category_model.dart';
+import '../../profile/controllers/profile_controller.dart';
+import '../../message/controllers/message_controller.dart';
 import '../../service/controllers/service_controller.dart';
+import '../controllers/home_controller.dart';
+import '../data/home_catalog.dart';
 import '../../service/pages/service_detail_page.dart';
 import '../widgets/popular_service_card.dart';
 import '../widgets/service_category_item.dart';
+import '../widgets/promo_banner_section.dart';
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
   @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  Timer? _homeUpdatesTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<HomeController>().loadFromApi();
+      context.read<MessageController>().loadFromApi();
+    });
+    _startHomeUpdates();
+  }
+
+  void _refreshHomeUpdates() {
+    unawaited(context.read<HomeController>().loadBanners(background: true));
+    unawaited(context.read<MessageController>().loadFromApi());
+  }
+
+  void _startHomeUpdates() {
+    _homeUpdatesTimer ??= Timer.periodic(
+      const Duration(seconds: 20),
+      (_) => _refreshHomeUpdates(),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      _refreshHomeUpdates();
+      _startHomeUpdates();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _homeUpdatesTimer?.cancel();
+      _homeUpdatesTimer = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _homeUpdatesTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<void> _refresh() {
+    return Future.wait([
+      context.read<HomeController>().loadFromApi(),
+      context.read<ServiceController>().refreshServices(),
+      context.read<MessageController>().loadFromApi(),
+    ]);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final homeController = context.watch<HomeController>();
+    final services = context.watch<ServiceController>().allServices;
+    final hasRealApi =
+        homeController.hasApi ||
+        services.any((service) => RegExp(r'^\d+$').hasMatch(service.id));
+    final derivedCategories = HomeCatalog.categories(services);
+    final derivedPopular = HomeCatalog.popularServices(services);
+    // The backend ranks categories by bookings; fall back to the catalogue when
+    // it is unavailable. At most 8 are shown.
+    final rankedCategories = HomeCatalog.fromPopularCategories(
+      homeController.popularCategories,
+      services,
+    );
+    final catalogCategories = rankedCategories.isNotEmpty
+        ? rankedCategories
+        : (hasRealApi
+              ? derivedCategories
+              : (derivedCategories.isEmpty
+                    ? HomeData.categories
+                    : derivedCategories));
+    final catalogPopular = hasRealApi
+        ? derivedPopular
+        : (derivedPopular.isEmpty ? HomeData.popularServices : derivedPopular);
     final mediaQuery = MediaQuery.of(context);
     final double screenWidth = mediaQuery.size.width;
     final double cardWidth = math.min(256, math.max(224, screenWidth * 0.70));
@@ -52,31 +143,34 @@ class HomePage extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: SafeArea(
                   bottom: false,
-                  child: CustomScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    slivers: [
-                      const SliverToBoxAdapter(child: _HomeIntroSection()),
-                      SliverToBoxAdapter(
-                        child: _ServiceCategoriesSection(
-                          categories: HomeData.categories,
-                          onViewAll: () => _openServices(context),
-                          onServiceSelected: (serviceId) =>
-                              _openServiceDetail(context, serviceId),
+                  child: AnchoredRefreshIndicator(
+                    onRefresh: _refresh,
+                    child: CustomScrollView(
+                      physics: refreshScrollPhysics,
+                      slivers: [
+                        const SliverToBoxAdapter(child: _HomeIntroSection()),
+                        SliverToBoxAdapter(
+                          child: _ServiceCategoriesSection(
+                            categories: catalogCategories,
+                            onViewAll: () => _openServices(context),
+                            onCategorySelected: (category) =>
+                                _openServices(context, category: category),
+                          ),
                         ),
-                      ),
-                      SliverToBoxAdapter(
-                        child: _PopularServicesSection(
-                          services: HomeData.popularServices,
-                          cardWidth: cardWidth,
-                          onViewAll: () => _openServices(context),
-                          onServiceSelected: (serviceId) =>
-                              _openServiceDetail(context, serviceId),
+                        SliverToBoxAdapter(
+                          child: _PopularServicesSection(
+                            services: catalogPopular,
+                            cardWidth: cardWidth,
+                            onViewAll: () => _openServices(context),
+                            onServiceSelected: (serviceId) =>
+                                _openServiceDetail(context, serviceId),
+                          ),
                         ),
-                      ),
-                      SliverToBoxAdapter(
-                        child: SizedBox(height: bottomContentSpacing),
-                      ),
-                    ],
+                        SliverToBoxAdapter(
+                          child: SizedBox(height: bottomContentSpacing),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -110,8 +204,8 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  void _openServices(BuildContext context) {
-    context.read<ServiceController>().resetFilters();
+  void _openServices(BuildContext context, {String? category}) {
+    context.read<ServiceController>().openCategory(category);
     Navigator.pushNamed(context, AppRoutes.services);
   }
 
@@ -141,8 +235,8 @@ class _HomeIntroSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
+    return DecoratedBox(
+      decoration: const BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
@@ -158,7 +252,11 @@ class _HomeIntroSection extends StatelessWidget {
       child: Column(
         children: [
           _HomeHeader(),
-          _PromoSection(bannerPaths: HomeData.promoBanners),
+          PromoBannerSection(
+            bannerPaths: context.watch<HomeController>().banners,
+            status: context.watch<HomeController>().bannerStatus,
+            onRetry: context.read<HomeController>().loadBanners,
+          ),
         ],
       ),
     );
@@ -169,12 +267,12 @@ class _ServiceCategoriesSection extends StatelessWidget {
   const _ServiceCategoriesSection({
     required this.categories,
     required this.onViewAll,
-    required this.onServiceSelected,
+    required this.onCategorySelected,
   });
 
   final List<ServiceCategoryModel> categories;
   final VoidCallback onViewAll;
-  final ValueChanged<String?> onServiceSelected;
+  final ValueChanged<String> onCategorySelected;
 
   @override
   Widget build(BuildContext context) {
@@ -219,7 +317,7 @@ class _ServiceCategoriesSection extends StatelessWidget {
                 iconPath: category.iconPath,
                 label: category.label,
                 accentText: category.accentText,
-                onTap: () => onServiceSelected(category.serviceId),
+                onTap: () => onCategorySelected(category.label),
               );
             },
           ),
@@ -229,11 +327,26 @@ class _ServiceCategoriesSection extends StatelessWidget {
   }
 }
 
-class _HomeHeader extends StatelessWidget {
+class _HomeHeader extends StatefulWidget {
   const _HomeHeader();
 
   @override
+  State<_HomeHeader> createState() => _HomeHeaderState();
+}
+
+class _HomeHeaderState extends State<_HomeHeader> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(context.read<MessageController>().loadFromApi());
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final profile = context.watch<ProfileController>().profile;
+    final greetingName = profile.fullName.isNotEmpty ? profile.fullName : '';
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       child: Row(
@@ -256,15 +369,14 @@ class _HomeHeader extends StatelessWidget {
                       ),
                     ],
                   ),
-                  child: const ClipOval(
-                    child: Image(
-                      image: AssetImage('assets/images/user_profile.jpeg'),
-                      fit: BoxFit.cover,
-                    ),
+                  child: UserAvatar(
+                    source: profile.avatarUrl,
+                    size: 44,
+                    previewLabel: 'foto profil',
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -273,7 +385,9 @@ class _HomeHeader extends StatelessWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              'Halo, Krisna',
+                              greetingName.isEmpty
+                                  ? 'Halo'
+                                  : 'Halo, $greetingName',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -322,17 +436,19 @@ class _HomeHeader extends StatelessWidget {
                         width: 15,
                         height: 19,
                       ),
-                      const Positioned(
-                        right: 8,
-                        top: 8,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: AppColors.notification,
-                            shape: BoxShape.circle,
+                      if (context.watch<MessageController>().unreadCount > 0)
+                        const Positioned(
+                          key: ValueKey('notification-unread-badge'),
+                          right: 8,
+                          top: 8,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: AppColors.notification,
+                              shape: BoxShape.circle,
+                            ),
+                            child: SizedBox(width: 10, height: 10),
                           ),
-                          child: SizedBox(width: 10, height: 10),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -366,138 +482,6 @@ class _LocationLabel extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _PromoSection extends StatefulWidget {
-  const _PromoSection({required this.bannerPaths});
-
-  final List<String> bannerPaths;
-
-  @override
-  State<_PromoSection> createState() => _PromoSectionState();
-}
-
-class _PromoSectionState extends State<_PromoSection> {
-  late final PageController _pageController;
-  Timer? _autoSlideTimer;
-  int _activePage = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _pageController = PageController();
-    _startAutoSlide();
-  }
-
-  void _startAutoSlide() {
-    _autoSlideTimer?.cancel();
-    if (widget.bannerPaths.length < 2) return;
-
-    _autoSlideTimer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (!mounted || !_pageController.hasClients) return;
-      final nextPage = (_activePage + 1) % widget.bannerPaths.length;
-      _pageController.animateToPage(
-        nextPage,
-        duration: const Duration(milliseconds: 520),
-        curve: Curves.easeInOutCubic,
-      );
-    });
-  }
-
-  @override
-  void dispose() {
-    _autoSlideTimer?.cancel();
-    _pageController.dispose();
-    super.dispose();
-  }
-
-  void _selectPage(int page) {
-    _pageController.animateToPage(
-      page,
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-      child: Column(
-        children: [
-          AspectRatio(
-            aspectRatio: 3,
-            child: PageView.builder(
-              controller: _pageController,
-              itemCount: widget.bannerPaths.length,
-              onPageChanged: (page) {
-                setState(() => _activePage = page);
-              },
-              itemBuilder: (context, index) {
-                return Semantics(
-                  image: true,
-                  label: 'Promo ${index + 1} dari ${widget.bannerPaths.length}',
-                  child: Image.asset(
-                    widget.bannerPaths[index],
-                    fit: BoxFit.contain,
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: List.generate(
-              widget.bannerPaths.length,
-              (index) => Padding(
-                padding: EdgeInsets.only(
-                  right: index == widget.bannerPaths.length - 1 ? 0 : 8,
-                ),
-                child: _CarouselIndicator(
-                  selected: _activePage == index,
-                  onTap: () => _selectPage(index),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CarouselIndicator extends StatelessWidget {
-  const _CarouselIndicator({required this.selected, required this.onTap});
-
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: selected ? 'Promo aktif' : 'Buka promo',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(999),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-            width: selected ? 24 : 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: selected ? AppColors.primary : AppColors.primarySoft,
-              borderRadius: BorderRadius.circular(999),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

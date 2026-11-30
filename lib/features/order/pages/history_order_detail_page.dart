@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
+import '../../../shared/contact/contact_launcher.dart';
+import '../../chatbot/pages/chatbot_page.dart';
+
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/remote_or_asset_image.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../../profile/controllers/profile_controller.dart';
 import '../domain/models/order_model.dart';
 
@@ -19,7 +23,7 @@ class HistoryOrderDetailPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final profile = context.watch<ProfileController>().profile;
-    final isCancelled = order.status == 'DIBATALKAN';
+    final isCancelled = order.isCancelled;
 
     return Scaffold(
       backgroundColor: AppColors.screenBackground,
@@ -41,7 +45,19 @@ class HistoryOrderDetailPage extends StatelessWidget {
                         _ServiceSummary(order: order),
                         const SizedBox(height: 14),
                         if (isCancelled) ...[
-                          const _CancelledNotice(),
+                          _CancelledNotice(order: order),
+                          const SizedBox(height: 14),
+                        ],
+                        if (!isCancelled && order.needsRefundContact) ...[
+                          _SectionCard(
+                            title: 'Pengembalian Dana',
+                            child: OutlinedButton.icon(
+                              onPressed: () =>
+                                  openRefundChat(context, order.orderId),
+                              icon: const Icon(Icons.open_in_new, size: 18),
+                              label: const Text('Ajukan lewat WhatsApp CS'),
+                            ),
+                          ),
                           const SizedBox(height: 14),
                         ],
                         if (order.address.isNotEmpty) ...[
@@ -87,8 +103,14 @@ class HistoryOrderDetailPage extends StatelessWidget {
                                 value: order.note.trim().isEmpty
                                     ? 'Tidak ada catatan'
                                     : order.note,
-                                isLast: true,
+                                isLast: order.paymentStatus != 'refunded',
                               ),
+                              if (order.paymentStatus == 'refunded')
+                                const _DetailRow(
+                                  label: 'Status pembayaran',
+                                  value: 'Dana dikembalikan',
+                                  isLast: true,
+                                ),
                             ],
                           ),
                         ),
@@ -134,18 +156,7 @@ class HistoryOrderDetailPage extends StatelessWidget {
                           title: 'Profil Pemesan',
                           child: Row(
                             children: [
-                              ClipOval(
-                                child: Image.asset(
-                                  profile.avatarAsset,
-                                  width: 42,
-                                  height: 42,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => const _RoundIcon(
-                                    icon: Icons.person_outline_rounded,
-                                    size: 42,
-                                  ),
-                                ),
-                              ),
+                              UserAvatar(source: profile.avatarUrl, size: 42),
                               const SizedBox(width: 12),
                               Expanded(
                                 child: Column(
@@ -289,10 +300,6 @@ class _ServiceSummary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isRaster =
-        order.serviceAssetPath.endsWith('.jpg') ||
-        order.serviceAssetPath.endsWith('.jpeg') ||
-        order.serviceAssetPath.endsWith('.png');
     return _SectionCard(
       title: 'Layanan',
       child: Row(
@@ -301,15 +308,10 @@ class _ServiceSummary extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             child: SizedBox.square(
               dimension: 64,
-              child: isRaster
-                  ? Image.asset(order.serviceAssetPath, fit: BoxFit.cover)
-                  : ColoredBox(
-                      color: const Color(0xFFE8FAF7),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: SvgPicture.asset(order.serviceAssetPath),
-                      ),
-                    ),
+              child: RemoteOrAssetImage(
+                source: order.serviceAssetPath,
+                fit: BoxFit.cover,
+              ),
             ),
           ),
           const SizedBox(width: 14),
@@ -530,21 +532,11 @@ class _ReviewDetails extends StatelessWidget {
                 .map(
                   (path) => ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.asset(
-                      path,
+                    child: RemoteOrAssetImage(
+                      source: path,
                       width: 76,
                       height: 76,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 76,
-                        height: 76,
-                        color: AppColors.slate100,
-                        alignment: Alignment.center,
-                        child: const Icon(
-                          Icons.image_not_supported_outlined,
-                          color: AppColors.slate400,
-                        ),
-                      ),
                     ),
                   ),
                 )
@@ -569,27 +561,28 @@ String _formatRupiah(int value) {
 }
 
 class _RoundIcon extends StatelessWidget {
-  const _RoundIcon({required this.icon, this.size = 38});
+  const _RoundIcon({required this.icon});
 
   final IconData icon;
-  final double size;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: size,
-      height: size,
+      width: 38,
+      height: 38,
       decoration: const BoxDecoration(
         color: Color(0xFFE8FAF7),
         shape: BoxShape.circle,
       ),
-      child: Icon(icon, color: AppColors.primaryAction, size: size * .5),
+      child: Icon(icon, color: AppColors.primaryAction, size: 19),
     );
   }
 }
 
 class _CancelledNotice extends StatelessWidget {
-  const _CancelledNotice();
+  const _CancelledNotice({required this.order});
+
+  final OrderHistoryModel order;
 
   @override
   Widget build(BuildContext context) {
@@ -601,21 +594,59 @@ class _CancelledNotice extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFFFCDD5)),
       ),
-      child: const Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.info_outline_rounded, color: Color(0xFFBE123C)),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Pesanan ini telah dibatalkan.',
+          Row(
+            children: [
+              const Icon(Icons.info_outline_rounded, color: Color(0xFFBE123C)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Pesanan ini telah dibatalkan.',
+                  style: const TextStyle(
+                    color: Color(0xFF9F1239),
+                    fontFamily: AppTheme.fontFamily,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (order.needsRefundContact) ...[
+            const SizedBox(height: 10),
+            const Text(
+              'Pengembalian dana tidak otomatis. Untuk mengajukan pengembalian dana, hubungi CS di 082140636747. Anda juga dapat bertanya kepada Boo untuk panduan; Boo tidak memproses atau menyetujui pengembalian dana.',
               style: TextStyle(
                 color: Color(0xFF9F1239),
                 fontFamily: AppTheme.fontFamily,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+                fontSize: 12.5,
+                height: 1.4,
               ),
             ),
-          ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => openRefundChat(context, order.orderId),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('WhatsApp CS'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const ChatbotPage(
+                        initialMessage: 'Bagaimana cara mengajukan pengembalian dana QRIS untuk pesanan CleanGo yang dibatalkan?',
+                      ),
+                    ),
+                  ),
+                  child: const Text('Tanya Boo'),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

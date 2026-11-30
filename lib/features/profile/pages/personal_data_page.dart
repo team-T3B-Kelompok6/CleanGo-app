@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/camera_access.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/app_camera_preview.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../../shared/widgets/photo_crop.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../controllers/personal_data_form_controller.dart';
 import '../controllers/profile_controller.dart';
 import '../controllers/profile_form_validator.dart';
@@ -17,6 +23,7 @@ class PersonalDataPage extends StatefulWidget {
 class _PersonalDataPageState extends State<PersonalDataPage> {
   final _formKey = GlobalKey<FormState>();
   bool _hasSubmitted = false;
+  Uint8List? _pendingAvatarBytes;
 
   late final PersonalDataFormController _personalDataForm;
   final FocusNode _phoneFocusNode = FocusNode();
@@ -24,8 +31,8 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
   TextEditingController get _nameController => _personalDataForm.name;
   TextEditingController get _phoneController => _personalDataForm.phone;
   TextEditingController get _emailController => _personalDataForm.email;
-  String get _selectedGender => _personalDataForm.selectedGender;
-  DateTime get _selectedBirthDate => _personalDataForm.selectedBirthDate;
+  String? get _selectedGender => _personalDataForm.selectedGender;
+  DateTime? get _selectedBirthDate => _personalDataForm.selectedBirthDate;
   bool get _isPhoneEditable => _personalDataForm.isPhoneEditable;
 
   @override
@@ -45,7 +52,7 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
   Future<void> _pickDate() async {
     final picked = await showDatePicker(
       context: context,
-      initialDate: _selectedBirthDate,
+      initialDate: _selectedBirthDate ?? DateTime(2000, 1, 1),
       firstDate: DateTime(1940),
       lastDate: DateTime.now(),
       builder: (context, child) {
@@ -67,7 +74,134 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
     }
   }
 
-  void _handleSave() {
+  Future<void> _pickAvatar() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Ambil dari kamera'),
+              onTap: () => Navigator.pop(context, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Pilih dari galeri'),
+              onTap: () => Navigator.pop(context, ImageSource.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || source == null) return;
+
+    if (source == ImageSource.camera) {
+      final status = await ensureCameraPermission();
+      if (!mounted) return;
+      if (status == CameraPermissionStatus.permanentlyDenied) {
+        final openSettings = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Izin kamera'),
+            content: const Text(
+              'Akses kamera diblokir secara permanen. Buka pengaturan aplikasi untuk mengaktifkannya.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Batal'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Buka pengaturan'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (openSettings == true) {
+          await openAppSettings();
+          if (!mounted) return;
+        }
+        return;
+      }
+      if (status == CameraPermissionStatus.denied) {
+        AppNotice.show(
+          context,
+          'Akses kamera ditolak. Anda tetap dapat memilih foto dari galeri.',
+          type: AppNoticeType.error,
+        );
+        return;
+      }
+    }
+
+    XFile? picked;
+    if (source == ImageSource.camera) {
+      picked = await Navigator.push<XFile?>(
+        context,
+        MaterialPageRoute(builder: (_) => const AppCameraPreviewPage()),
+      );
+    } else {
+      try {
+        picked = await ImagePicker().pickImage(
+          source: source,
+          maxWidth: 1600,
+          maxHeight: 1600,
+          imageQuality: 82,
+        );
+      } on PlatformException catch (e) {
+        if (!mounted) return;
+        _showCameraError(e.code);
+        return;
+      }
+    }
+    if (picked == null) return;
+    final bytes = await picked.readAsBytes();
+    if (!mounted) return;
+    if (_imageType(picked) == null) {
+      AppNotice.show(
+        context,
+        'Format foto harus JPEG, PNG, atau WebP.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    try {
+      final cropped = await showPhotoCrop(context, bytes);
+      if (!mounted || cropped == null) return;
+      setState(() => _pendingAvatarBytes = cropped);
+    } catch (_) {
+      if (!mounted) return;
+      AppNotice.show(context, 'Foto gagal dibuka.', type: AppNoticeType.error);
+    }
+  }
+
+  void _showCameraError(String code) {
+    AppNotice.show(context, switch (code) {
+      'camera_access_denied' =>
+        'Akses kamera ditolak. Aktifkan di pengaturan aplikasi.',
+      'image_source_not_available' =>
+        'Kamera tidak tersedia pada perangkat ini.',
+      _ => 'Gagal mengambil foto. Coba lagi.',
+    }, type: AppNoticeType.error);
+  }
+
+  String? _imageType(XFile file) {
+    final type = file.mimeType?.toLowerCase();
+    if (type == 'image/jpeg' || type == 'image/png' || type == 'image/webp') {
+      return type;
+    }
+    final name = file.name.toLowerCase();
+    if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+    if (name.endsWith('.png')) return 'image/png';
+    if (name.endsWith('.webp')) return 'image/webp';
+    return null;
+  }
+
+  Future<void> _handleSave() async {
     FocusScope.of(context).unfocus();
 
     if (!_hasSubmitted) {
@@ -75,38 +209,57 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
     }
 
     if (!_formKey.currentState!.validate()) {
+      AppNotice.show(
+        context,
+        'Data diri belum valid. Periksa kembali isian Anda.',
+        type: AppNoticeType.error,
+      );
       return;
     }
 
     final profileController = context.read<ProfileController>();
+    final token = await profileController.updateProfileRemote(
+      fullName: _personalDataForm.name.text.trim(),
+      phoneNumber:
+          '+62 ${PersonalDataFormController.localPhoneDigits(_personalDataForm.phone.text)}',
+      email: _personalDataForm.email.text.trim(),
+      gender: _personalDataForm.selectedGender,
+      birthDate: _personalDataForm.selectedBirthDate,
+    );
+    if (!mounted) return;
+    if (!token) {
+      final reason = profileController.error;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            reason == null || reason.isEmpty
+                ? 'Gagal menyimpan data ke server.'
+                : 'Gagal menyimpan data ke server: $reason',
+          ),
+        ),
+      );
+      return;
+    }
     _personalDataForm.saveTo(profileController);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Row(
-          children: [
-            Icon(
-              Icons.check_circle_outline_rounded,
-              color: Colors.white,
-              size: 20,
-            ),
-            SizedBox(width: 10),
-            Text(
-              'Perubahan data diri berhasil disimpan',
-              style: TextStyle(
-                color: Colors.white,
-                fontFamily: AppTheme.fontFamily,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-        backgroundColor: AppColors.primary,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      ),
-    );
+    final pendingBytes = _pendingAvatarBytes;
+    if (pendingBytes != null) {
+      final uploaded = await profileController.uploadProfilePhotoRemote(
+        bytes: pendingBytes,
+        contentType: 'image/png',
+      );
+      if (!mounted) return;
+      if (!uploaded) {
+        AppNotice.show(
+          context,
+          'Data diri tersimpan, tetapi foto profil gagal diunggah. Coba simpan lagi.',
+          type: AppNoticeType.error,
+        );
+        return;
+      }
+    }
+
+    AppNotice.show(context, 'Data diri berhasil disimpan.');
 
     Navigator.of(context).pop();
   }
@@ -239,18 +392,29 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          Container(
-            width: 42,
-            height: 42,
-            alignment: Alignment.center,
-            child: const Icon(
-              Icons.verified_user_outlined,
-              color: Color(0xFF0D9488),
-              size: 24,
-            ),
-          ),
+          const SizedBox(width: 42),
         ],
       ),
+    );
+  }
+
+  Widget _buildProfileAvatar(dynamic profile) {
+    final pending = _pendingAvatarBytes;
+    if (pending != null) {
+      return Container(
+        width: 86,
+        height: 86,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: const Color(0xFF00685F), width: 2.5),
+        ),
+        child: ClipOval(child: Image.memory(pending, fit: BoxFit.cover)),
+      );
+    }
+    return UserAvatar(
+      source: profile.avatarUrl as String?,
+      size: 86,
+      borderColor: const Color(0xFF00685F),
     );
   }
 
@@ -272,72 +436,59 @@ class _PersonalDataPageState extends State<PersonalDataPage> {
       ),
       child: Column(
         children: [
-          // Foto profil dengan border teal & badge kamera
-          Stack(
-            children: [
-              Container(
-                width: 86,
-                height: 86,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: const Color(0xFF00685F),
-                    width: 2.5,
-                  ),
-                ),
-                child: ClipOval(
-                  child: Image.asset(
-                    profile.avatarAsset,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const Icon(
-                      Icons.person,
-                      size: 48,
-                      color: Color(0xFF00685F),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                bottom: 0,
-                right: 0,
-                child: GestureDetector(
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Fitur ubah foto profil CleanGo'),
-                        duration: Duration(seconds: 1),
-                      ),
-                    );
-                  },
-                  child: Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: const Color(0xFFCBD5E1),
-                        width: 1.2,
-                      ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x14000000),
-                          blurRadius: 4,
-                          offset: Offset(0, 1),
+          // Seluruh foto profil bisa ditekan untuk mengganti foto.
+          Semantics(
+            button: true,
+            label: 'Ubah foto profil',
+            child: GestureDetector(
+              onTap: _pickAvatar,
+              behavior: HitTestBehavior.opaque,
+              child: Stack(
+                children: [
+                  _buildProfileAvatar(profile),
+                  Positioned(
+                    bottom: 0,
+                    right: 0,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: const Color(0xFFCBD5E1),
+                          width: 1.2,
                         ),
-                      ],
-                    ),
-                    child: const Icon(
-                      Icons.photo_camera_outlined,
-                      size: 15,
-                      color: Color(0xFF0F766E),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x14000000),
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.photo_camera_outlined,
+                        size: 15,
+                        color: Color(0xFF0F766E),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
+          const Text(
+            'Ketuk foto untuk mengubah',
+            style: TextStyle(
+              color: Color(0xFF64748B),
+              fontFamily: AppTheme.fontFamily,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+          const SizedBox(height: 8),
           Text(
             profile.fullName,
             style: const TextStyle(

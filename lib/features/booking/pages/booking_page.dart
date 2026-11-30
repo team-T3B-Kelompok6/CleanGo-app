@@ -6,7 +6,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../address/controllers/address_controller.dart';
 import '../../address/pages/address_list_page.dart';
+import '../../../core/storage/token_storage.dart';
+import '../../checkout/data/customer_promo_api.dart';
 import '../../checkout/pages/checkout_page.dart';
 import '../../service/domain/models/service_model.dart';
 import '../controllers/booking_controller.dart';
@@ -38,8 +42,32 @@ class _BookingPageState extends State<BookingPage> {
   void initState() {
     super.initState();
     final bookingController = context.read<BookingController>();
-    bookingController.startBooking(widget.service);
     _noteController = TextEditingController(text: bookingController.note);
+    _startBooking();
+  }
+
+  @override
+  void didUpdateWidget(covariant BookingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service.id != widget.service.id) _startBooking();
+  }
+
+  void _startBooking() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final bookingController = context.read<BookingController>();
+      bookingController.startBooking(widget.service);
+      if (bookingController.addressId == null) {
+        final address = context.read<AddressController>().selectedAddress;
+        if (address != null) {
+          bookingController.updateAddress(
+            address.toCleaningAddress(),
+            addressId: address.id,
+          );
+        }
+      }
+      _noteController.text = bookingController.note;
+    });
   }
 
   @override
@@ -101,15 +129,48 @@ class _BookingPageState extends State<BookingPage> {
                       const SizedBox(height: 24),
                       const _SectionTitle('Pilih Jam Mulai'),
                       const SizedBox(height: 12),
-                      Selector<BookingController, String>(
-                        selector: (_, controller) => controller.selectedTime,
-                        builder: (context, selectedTime, _) {
-                          return BookingTimeSelector(
-                            options: BookingController.availableTimes,
-                            selectedTime: selectedTime,
-                            onTimeSelected: context
-                                .read<BookingController>()
-                                .selectTime,
+                      Selector<BookingController, (DateTime, String)>(
+                        selector: (_, controller) =>
+                            (controller.selectedDate, controller.selectedTime),
+                        builder: (context, selection, _) {
+                          final bookingController = context
+                              .watch<BookingController>();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              BookingTimeSelector(
+                                options: bookingController.allSlots,
+                                selectedTime: selection.$2,
+                                isTimeAvailable:
+                                    bookingController.isTimeAvailable,
+                                onTimeSelected: bookingController.selectTime,
+                                slotReason: bookingController.slotReason,
+                              ),
+                              if (bookingController.availabilityLoading) ...[
+                                const SizedBox(height: 10),
+                                const Text(
+                                  'Memuat jadwal terbaru…',
+                                  style: TextStyle(
+                                    color: AppColors.slate500,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ] else if (bookingController.availabilityError !=
+                                  null) ...[
+                                const SizedBox(height: 10),
+                                const Text(
+                                  'Jadwal terbaru belum dapat dimuat.',
+                                  style: TextStyle(
+                                    color: AppColors.slate500,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: bookingController.loadAvailability,
+                                  child: const Text('Coba lagi'),
+                                ),
+                              ],
+                            ],
                           );
                         },
                       ),
@@ -157,14 +218,28 @@ class _BookingPageState extends State<BookingPage> {
     );
   }
 
-  void _handleContinue() {
+  Future<void> _handleContinue() async {
+    final booking = context.read<BookingController>();
+    final error = booking.addressError ?? booking.validateSchedule();
+    if (error != null) {
+      AppNotice.show(context, error, type: AppNoticeType.error);
+      return;
+    }
     if (widget.onContinue != null) {
       widget.onContinue!.call();
       return;
     }
 
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const CheckoutPage()));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CheckoutPage(
+          promoApi: CustomerPromoApi(
+            tokenStorage: context.read<TokenStorage>(),
+          ),
+        ),
+      ),
+    );
+    if (mounted) await booking.loadAvailability();
   }
 }
 
@@ -290,7 +365,7 @@ class _NoteField extends StatelessWidget {
         height: 1.6,
       ),
       decoration: InputDecoration(
-        hintText: 'Misal: ada anjing peliharaan di rumah, harap fokus bersihkan lantai atas...',
+        hintText: 'Masukkan catatan (opsional)',
         hintStyle: const TextStyle(
           color: AppColors.slate500,
           fontSize: 13,

@@ -3,7 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/contact/contact_launcher.dart';
+import '../../../shared/widgets/app_dialog.dart';
+import '../../../shared/widgets/app_notice.dart';
 import '../../../shared/widgets/chatbot_button.dart';
+import '../../../shared/widgets/chatbot_icon.dart';
 import '../../chatbot/pages/chatbot_page.dart';
 import '../controllers/support_controller.dart';
 import '../models/faq_item_model.dart';
@@ -16,119 +20,59 @@ class HelpCenterPage extends StatefulWidget {
 }
 
 class _HelpCenterPageState extends State<HelpCenterPage> {
-  final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _questionController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) context.read<SupportController>().loadFromApi();
+    });
+  }
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _questionController.dispose();
     super.dispose();
   }
 
-  void _openChatbot() {
-    Navigator.of(context)
-        .push(MaterialPageRoute<void>(builder: (_) => const ChatbotPage()));
-  }
-
-  void _showContactSnackBar(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          message,
-          style: const TextStyle(
-            color: Colors.white,
-            fontFamily: AppTheme.fontFamily,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        backgroundColor: AppColors.primary,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+  void _openChatbot({String? question}) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatbotPage(initialMessage: question),
       ),
     );
   }
 
-  void _showTermsModal() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.75,
-          minChildSize: 0.5,
-          maxChildSize: 0.95,
-          expand: false,
-          builder: (_, scrollController) {
-            return Column(
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.symmetric(vertical: 12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFCBD5E1),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Syarat & Ketentuan Layanan',
-                          style: TextStyle(
-                            color: Color(0xFF0F172A),
-                            fontFamily: AppTheme.fontFamily,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1, color: Color(0xFFF1F5F9)),
-                Expanded(
-                  child: ListView(
-                    controller: scrollController,
-                    padding: const EdgeInsets.all(20),
-                    children: const [
-                      _TermsSection(
-                        title: '1. Jaminan Garansi 100%',
-                        description: 'CleanGo menjamin kepuasan pelanggan melalui inspeksi pengerjaan. Jika pelanggan mendapati area yang kurang bersih, pengajuan re-cleaning dapat dilakukan dalam 1x24 jam secara gratis.',
-                      ),
-                      _TermsSection(
-                        title: '2. Kebijakan Reschedule & Pembatalan',
-                        description: 'Perubahan jadwal dan pembatalan dapat dilakukan maksimal H-1 atau 24 jam sebelum waktu pengerjaan. Setelah batas tersebut, hubungi WhatsApp CS CleanGo untuk bantuan.',
-                      ),
-                      _TermsSection(
-                        title: '3. Perlindungan & Asuransi Barang',
-                        description: 'Seluruh staf cleaner telah melalui uji integritas dan verifikasi identitas resmi. CleanGo menanggung penggantian kerugian hingga Rp 5.000.000 untuk kerusakan yang terbukti akibat kelalaian staf.',
-                      ),
-                      _TermsSection(
-                        title: '4. Privasi & Keamanan Data',
-                        description: 'Data identitas, nomor kontak, serta alamat rumah pelanggan dilindungi dengan enkripsi ketat dan hanya digunakan untuk keperluan layanan pembersihan CleanGo.',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+  void _askBoo() {
+    final question = _questionController.text.trim();
+    if (question.isEmpty) return;
+    if (question.length > 2000) {
+      AppNotice.show(
+        context,
+        'Pertanyaan maksimal 2000 karakter.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(_questionController.clear);
+    _openChatbot(question: question);
+  }
+
+  void _openWhatsAppCs() {
+    openWhatsApp(
+      context,
+      phone: cleanGoSupportPhoneWa,
+      targetLabel: 'CS CleanGo',
+    );
+  }
+
+  void _openEmailCs() {
+    openEmail(
+      context,
+      email: cleanGoSupportEmail,
+      subject: 'Bantuan CleanGo',
     );
   }
 
@@ -136,47 +80,13 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
     showDialog<void>(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: const Row(
-            children: [
-              Icon(Icons.help_outline_rounded, color: AppColors.primary),
-              SizedBox(width: 8),
-              Text(
-                'Pusat Dukungan',
-                style: TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontFamily: AppTheme.fontFamily,
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          content: const Text(
-            'Layanan Customer Service CleanGo beroperasi setiap hari pukul 07.00 - 22.00 WIB. Untuk respon tercepat, Anda juga dapat bertanya langsung ke asisten Boo! di pojok kanan bawah.',
-            style: TextStyle(
-              color: Color(0xFF475569),
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 13.5,
-              height: 1.5,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text(
-                'Mengerti',
-                style: TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
+        return AppDialog(
+          title: 'Pusat Dukungan',
+          message:
+              'Boo adalah Customer Service AI CleanGo untuk panduan layanan dan kendala aplikasi. '
+              'Jawaban otomatis memerlukan koneksi internet. Untuk tindak lanjut petugas, gunakan kontak resmi yang tersedia di Pusat Bantuan.',
+          confirmLabel: 'Mengerti',
+          onConfirm: () => Navigator.pop(context),
         );
       },
     );
@@ -185,7 +95,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
   @override
   Widget build(BuildContext context) {
     final supportController = context.watch<SupportController>();
-    final faqs = supportController.filteredFaqs;
+    final faqs = supportController.allFaqs;
     final totalTopics = supportController.totalTopicsCount;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -209,8 +119,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(20, 4, 20, 96),
                       children: [
-                        // Search Bar
-                        _buildSearchBar(supportController),
+                        _buildQuestionBar(),
                         const SizedBox(height: 20),
                         // Section 1: Kontak Customer Service
                         _buildSectionTitle('KONTAK CUSTOMER SERVICE'),
@@ -221,17 +130,29 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            _buildSectionTitle('PERTANYAAN POPULER (FAQ)'),
+                            Expanded(
+                              child: _buildSectionTitle(
+                                'PERTANYAAN POPULER (FAQ)',
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             _buildTopicBadge(totalTopics),
                           ],
                         ),
+                        const SizedBox(height: 10),
+                        _buildFaqCard(
+                          supportController,
+                          supportController.popularFaqs,
+                        ),
+                        const SizedBox(height: 24),
+                        _buildSectionTitle('SEMUA PERTANYAAN'),
                         const SizedBox(height: 10),
                         _buildFaqSection(supportController, faqs),
                         const SizedBox(height: 24),
                         // Section 3: Bantuan Lainnya
                         _buildSectionTitle('BANTUAN LAINNYA'),
                         const SizedBox(height: 10),
-                        _buildOtherHelpCard(),
+                        _buildOtherHelpCard(supportController),
                       ],
                     ),
                   ),
@@ -281,13 +202,16 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
               padding: EdgeInsets.zero,
             ),
           ),
-          const Text(
-            'Pusat Bantuan & FAQ',
-            style: TextStyle(
-              color: Color(0xFF0F172A),
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
+          const Expanded(
+            child: Text(
+              'Pusat Bantuan & FAQ',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Color(0xFF0F172A),
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           GestureDetector(
@@ -311,7 +235,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
     );
   }
 
-  Widget _buildSearchBar(SupportController controller) {
+  Widget _buildQuestionBar() {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -326,8 +250,11 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
         ],
       ),
       child: TextField(
-        controller: _searchController,
-        onChanged: (value) => controller.search(value),
+        key: const ValueKey('help-question-input'),
+        controller: _questionController,
+        onChanged: (_) => setState(() {}),
+        textInputAction: TextInputAction.send,
+        onSubmitted: (_) => _askBoo(),
         style: const TextStyle(
           color: Color(0xFF1E293B),
           fontFamily: AppTheme.fontFamily,
@@ -335,30 +262,22 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
           fontWeight: FontWeight.w500,
         ),
         decoration: InputDecoration(
-          hintText: 'Cari topik bantuan atau kendala...',
+          hintText: 'Tanyakan ke CS AI Boo...',
           hintStyle: const TextStyle(
             color: Color(0xFF94A3B8),
             fontFamily: AppTheme.fontFamily,
             fontSize: 14,
           ),
-          prefixIcon: const Icon(
-            Icons.search_rounded,
-            color: Color(0xFF94A3B8),
-            size: 22,
+          prefixIcon: const Padding(
+            padding: EdgeInsets.all(12),
+            child: ChatbotIcon(size: 28),
           ),
-          suffixIcon: _searchController.text.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(
-                    Icons.close_rounded,
-                    color: Color(0xFF94A3B8),
-                    size: 18,
-                  ),
-                  onPressed: () {
-                    _searchController.clear();
-                    controller.resetSearch();
-                  },
-                )
-              : null,
+          suffixIcon: IconButton(
+            tooltip: 'Tanya Boo',
+            onPressed: _questionController.text.trim().isEmpty ? null : _askBoo,
+            icon: const Icon(Icons.send_rounded),
+            color: AppColors.primary,
+          ),
           border: InputBorder.none,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
@@ -427,18 +346,15 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
             ),
             title: 'WhatsApp CS',
             subtitle: 'Respon cepat < 5 menit via chat',
-            onTap: () => _showContactSnackBar(
-              'Membuka WhatsApp CS CleanGo (+62 812-3456-7890)...',
-            ),
+            onTap: _openWhatsAppCs,
           ),
           const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
           // Kirim Email CS
           _buildActionTile(
             icon: Icons.mail_outline_rounded,
             title: 'Kirim Email CS',
-            subtitle: 'cs@cleango.id, Balasan 1–2 jam',
-            onTap: () =>
-                _showContactSnackBar('Menyiapkan email ke cs@cleango.id...'),
+            subtitle: '$cleanGoSupportEmail, Balasan 1–2 jam',
+            onTap: _openEmailCs,
           ),
         ],
       ),
@@ -451,6 +367,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
     required String title,
     required String subtitle,
     required VoidCallback onTap,
+    bool? expanded,
   }) {
     return InkWell(
       onTap: onTap,
@@ -499,9 +416,13 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
                 ],
               ),
             ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: Color(0xFF94A3B8),
+            Icon(
+              expanded == null
+                  ? Icons.chevron_right_rounded
+                  : expanded
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              color: const Color(0xFF94A3B8),
               size: 20,
             ),
           ],
@@ -510,64 +431,11 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
     );
   }
 
-  Widget _buildFaqSection(
-    SupportController controller,
-    List<FaqItemModel> faqs,
-  ) {
+  /// White card holding a list of questions.
+  Widget _buildFaqCard(SupportController controller, List<FaqItemModel> faqs) {
     if (faqs.isEmpty) {
-      return Container(
-        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-        ),
-        child: Column(
-          children: [
-            const Icon(
-              Icons.search_off_rounded,
-              size: 40,
-              color: Color(0xFF94A3B8),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              'Topik bantuan tidak ditemukan',
-              style: TextStyle(
-                color: Color(0xFF0F172A),
-                fontFamily: AppTheme.fontFamily,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Coba kata kunci lain atau hubungi Customer Service kami.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Color(0xFF64748B),
-                fontFamily: AppTheme.fontFamily,
-                fontSize: 12.5,
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: () {
-                _searchController.clear();
-                controller.resetSearch();
-              },
-              child: const Text(
-                'Reset Pencarian',
-                style: TextStyle(
-                  color: AppColors.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
+      return const SizedBox.shrink();
     }
-
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -587,16 +455,69 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
         itemCount: faqs.length,
         separatorBuilder: (_, _) =>
             const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
-        itemBuilder: (context, index) {
-          final faq = faqs[index];
-          return _buildFaqItem(controller, faq);
-        },
+        itemBuilder: (context, index) => _buildFaqItem(controller, faqs[index]),
       ),
+    );
+  }
+
+  /// Every question, grouped per category.
+  Widget _buildFaqSection(
+    SupportController controller,
+    List<FaqItemModel> faqs,
+  ) {
+    final groups = controller.groupByCategory(faqs);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final entry in groups.entries) ...[
+          _buildCategoryLabel(entry.key, entry.value.length),
+          const SizedBox(height: 8),
+          _buildFaqCard(controller, entry.value),
+          const SizedBox(height: 14),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildCategoryLabel(String category, int count) {
+    return Row(
+      children: [
+        const Icon(
+          Icons.folder_outlined,
+          size: 15,
+          color: AppColors.primaryAction,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            category,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.primaryAction,
+              fontFamily: AppTheme.fontFamily,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ),
+        Text(
+          '$count',
+          style: const TextStyle(
+            color: AppColors.slate500,
+            fontFamily: AppTheme.fontFamily,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildFaqItem(SupportController controller, FaqItemModel faq) {
     return InkWell(
+      key: ValueKey(faq.id),
       onTap: () => controller.toggleExpand(faq.id),
       borderRadius: BorderRadius.circular(16),
       child: Padding(
@@ -652,6 +573,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
                   children: [
                     Text(
                       faq.answer,
+                      textAlign: TextAlign.justify,
                       style: const TextStyle(
                         color: Color(0xFF475569),
                         fontFamily: AppTheme.fontFamily,
@@ -695,7 +617,7 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
     );
   }
 
-  Widget _buildOtherHelpCard() {
+  Widget _buildOtherHelpCard(SupportController controller) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -709,11 +631,42 @@ class _HelpCenterPageState extends State<HelpCenterPage> {
           ),
         ],
       ),
-      child: _buildActionTile(
-        icon: Icons.description_outlined,
-        title: 'Syarat & Ketentuan Layanan',
-        subtitle: 'Kebijakan garansi, privasi, dan ganti rugi',
-        onTap: _showTermsModal,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildActionTile(
+            icon: Icons.description_outlined,
+            title: 'Syarat & Ketentuan Layanan',
+            subtitle: 'Kebijakan garansi, privasi, dan ganti rugi',
+            expanded: controller.termsExpanded,
+            onTap: controller.toggleTerms,
+          ),
+          if (controller.termsExpanded)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _TermsSection(
+                    title: '1. Jaminan Garansi 100%',
+                    description: 'CleanGo menjamin kepuasan pelanggan melalui inspeksi pengerjaan. Jika pelanggan mendapati area yang kurang bersih, pengajuan re-cleaning dapat dilakukan dalam 1x24 jam secara gratis.',
+                  ),
+                  _TermsSection(
+                    title: '2. Kebijakan Reschedule & Pembatalan',
+                    description: 'Perubahan jadwal dan pembatalan dapat dilakukan maksimal H-1 atau 24 jam sebelum waktu pengerjaan. Setelah batas tersebut, hubungi WhatsApp CS CleanGo untuk bantuan.',
+                  ),
+                  _TermsSection(
+                    title: '3. Perlindungan & Asuransi Barang',
+                    description: 'Seluruh staf cleaner telah melalui uji integritas dan verifikasi identitas resmi. CleanGo menanggung penggantian kerugian hingga Rp 5.000.000 untuk kerusakan yang terbukti akibat kelalaian staf.',
+                  ),
+                  _TermsSection(
+                    title: '4. Privasi & Keamanan Data',
+                    description: 'Data identitas, nomor kontak, serta alamat rumah pelanggan dilindungi dengan enkripsi ketat dan hanya digunakan untuk keperluan layanan pembersihan CleanGo.',
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -744,6 +697,7 @@ class _TermsSection extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             description,
+            textAlign: TextAlign.justify,
             style: const TextStyle(
               color: Color(0xFF475569),
               fontFamily: AppTheme.fontFamily,

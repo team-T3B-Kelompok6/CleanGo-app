@@ -2,51 +2,101 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/storage/token_storage.dart';
 import '../data/address_repository.dart';
+import '../data/customer_address_service.dart';
 import '../domain/models/address_model.dart';
 
 class AddressController extends ChangeNotifier {
   static const int maxAddresses = 5;
 
-  AddressController({this.repository, List<AddressModel>? initialAddresses}) {
-    _addresses = List<AddressModel>.from(initialAddresses ?? defaultAddresses);
-    _selectedAddressId = _addresses
-        .firstWhere((a) => a.isPrimary, orElse: () => _addresses.first)
-        .id;
+  AddressController({
+    this.repository,
+    List<AddressModel>? initialAddresses,
+    TokenStorage? tokenStorage,
+    CustomerAddressService? remote,
+  })  : tokenStorage = tokenStorage,
+        _remote = remote ?? CustomerAddressService() {
+    _addresses = List<AddressModel>.of(initialAddresses ?? const []);
+    _selectedAddressId = _addresses.isEmpty
+        ? ''
+        : _addresses
+            .firstWhere((a) => a.isPrimary, orElse: () => _addresses.first)
+            .id;
     _subscription = repository?.watchAddresses().listen(_applySnapshot);
   }
-
-  static const List<AddressModel> defaultAddresses = [
-    AddressModel(
-      id: 'addr-1',
-      title: 'Blk. N No.521, Mojolangu, Kec. Lowokwaru',
-      fullAddress: 'Blk. N No.521, Mojolangu, Kec. Lowokwaru, Kota Malang, Jawa Timur 65141, Indonesia',
-      note: 'Patokan pagar hitam sebelah minimarket',
-      type: 'Rumah',
-      contactName: 'krisna',
-      phoneNumber: '(+62) 081223728077',
-      isPrimary: true,
-    ),
-    AddressModel(
-      id: 'addr-2',
-      title: 'Jl. Sudirman No. 123, Lantai 4',
-      fullAddress: 'Jl. Sudirman No. 123, Lantai 4, Gedung Equity Tower, Jakarta Selatan, DKI Jakarta 12190, Indonesia',
-      note: '',
-      type: 'Kantor',
-      contactName: 'krisna',
-      phoneNumber: '(+62) 081223728077',
-      isPrimary: false,
-    ),
-  ];
 
   late List<AddressModel> _addresses;
   late String _selectedAddressId;
   final AddressRepository? repository;
+  final TokenStorage? tokenStorage;
+  final CustomerAddressService _remote;
   StreamSubscription<AddressSnapshot>? _subscription;
+  bool _updatingFromRemote = false;
+  String? _error;
+  String? get error => _error;
+  Future<bool> _usingRemote() async { final t = await tokenStorage?.readAccessToken(); return t != null && t.isNotEmpty; }
+
+  Future<void> loadFromApi() async {
+    final token = await tokenStorage?.readAccessToken();
+    if (token == null || token.isEmpty) return;
+    _updatingFromRemote = true;
+    try {
+      final remote = await _remote.fetchAddresses(token);
+      _addresses = List<AddressModel>.of(remote);
+      _selectedAddressId = _addresses.isEmpty
+          ? ''
+          : _addresses.firstWhere((a) => a.isPrimary, orElse: () => _addresses.first).id;
+      _error = null;
+      notifyListeners();
+      await _persist();
+    } catch (e) {
+      _error = e.toString();
+    } finally {
+      _updatingFromRemote = false;
+    }
+  }
+
+  Future<AddressModel?> createRemote(AddressModel address) async {
+    if (!await _usingRemote()) return addAddress(address) ? address : null;
+    try {
+      final created = await _remote.createAddress(
+        (await tokenStorage!.readAccessToken())!,
+        address.toApiPayload(),
+      );
+      if (!_addresses.any((a) => a.id == created.id)) addAddress(created);
+      _error = null;
+      notifyListeners();
+      return created;
+    } catch (e) {
+      _error = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<bool> updateRemote(AddressModel address) async {
+    if (!await _usingRemote()) { updateAddress(address); return true; }
+    try { final updated = await _remote.updateAddress((await tokenStorage!.readAccessToken())!, address.id, address.toApiPayload()); updateAddress(updated); _error = null; return true; } catch (e) { _error = e.toString(); notifyListeners(); return false; }
+  }
+
+  Future<bool> deleteRemote(String id) async {
+    if (!await _usingRemote()) { deleteAddress(id); return true; }
+    try { await _remote.deleteAddress((await tokenStorage!.readAccessToken())!, id); deleteAddress(id); _error = null; return true; } catch (e) { _error = e.toString(); notifyListeners(); return false; }
+  }
 
   List<AddressModel> get addresses => List.unmodifiable(_addresses);
   bool get canAddAddress => _addresses.length < maxAddresses;
   String get selectedAddressId => _selectedAddressId;
+
+  AddressModel? findById(String? id) {
+    if (id == null) return null;
+    try {
+      return _addresses.firstWhere((address) => address.id == id);
+    } catch (_) {
+      return null;
+    }
+  }
 
   AddressModel? get selectedAddress {
     try {
@@ -166,9 +216,24 @@ class AddressController extends ChangeNotifier {
   }
 
   void _applySnapshot(AddressSnapshot snapshot) {
-    _addresses = List<AddressModel>.from(snapshot.addresses);
+    if (_updatingFromRemote) return;
+    _addresses = List<AddressModel>.of(snapshot.addresses);
     _selectedAddressId = snapshot.selectedAddressId;
     notifyListeners();
+  }
+
+  Future<void> clearLocal() async {
+    _updatingFromRemote = true;
+    try {
+      _addresses = const [];
+      _selectedAddressId = '';
+      notifyListeners();
+      await repository?.saveSnapshot(
+        const AddressSnapshot(addresses: [], selectedAddressId: ''),
+      );
+    } finally {
+      _updatingFromRemote = false;
+    }
   }
 
   Future<void> _persist() async {

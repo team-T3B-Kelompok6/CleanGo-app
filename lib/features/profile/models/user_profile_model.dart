@@ -1,3 +1,5 @@
+import '../../../core/network/api_config.dart';
+
 class UserProfileModel {
   const UserProfileModel({
     required this.id,
@@ -6,10 +8,10 @@ class UserProfileModel {
     required this.phoneNumber,
     this.isPhoneVerified = true,
     required this.email,
-    required this.gender,
-    required this.birthDate,
-    this.avatarAsset = 'assets/images/user_profile.jpeg',
-    this.password = '321321',
+    this.gender,
+    this.birthDate,
+    this.avatarAsset = '',
+    this.avatarUrl,
   });
 
   final String id;
@@ -18,12 +20,15 @@ class UserProfileModel {
   final String phoneNumber;
   final bool isPhoneVerified;
   final String email;
-  final String gender; // 'Laki-laki' | 'Perempuan'
-  final DateTime birthDate;
+  final String? gender;
+  final DateTime? birthDate;
   final String avatarAsset;
-  final String password;
+  final String? avatarUrl;
 
-  String get formattedBirthDate => formatBirthDate(birthDate);
+  String get avatarSource => avatarUrl ?? avatarAsset;
+
+  String get formattedBirthDate =>
+      birthDate == null ? 'Belum diisi' : formatBirthDate(birthDate!);
 
   static String formatBirthDate(DateTime date) {
     const months = [
@@ -54,7 +59,7 @@ class UserProfileModel {
     String? gender,
     DateTime? birthDate,
     String? avatarAsset,
-    String? password,
+    String? avatarUrl,
   }) {
     return UserProfileModel(
       id: id ?? this.id,
@@ -66,7 +71,7 @@ class UserProfileModel {
       gender: gender ?? this.gender,
       birthDate: birthDate ?? this.birthDate,
       avatarAsset: avatarAsset ?? this.avatarAsset,
-      password: password ?? this.password,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
     );
   }
 
@@ -79,28 +84,48 @@ class UserProfileModel {
       'isPhoneVerified': isPhoneVerified,
       'email': email,
       'gender': gender,
-      'birthDate': birthDate.toIso8601String(),
+      'birthDate': birthDate?.toIso8601String(),
       'avatarAsset': avatarAsset,
-      'password': password,
+      'avatarUrl': avatarUrl,
     };
+  }
+
+  factory UserProfileModel.fromCustomerJson(Map<String, dynamic> json) {
+    return UserProfileModel(
+      id: json['id']?.toString() ?? json['customerId']?.toString() ?? '',
+      customerId:
+          json['id']?.toString() ?? json['customerId']?.toString() ?? '',
+      fullName: json['name'] as String? ?? json['fullName'] as String? ?? '',
+      phoneNumber:
+          json['phone'] as String? ?? json['phoneNumber'] as String? ?? '',
+      isPhoneVerified: true,
+      email: json['email'] as String? ?? '',
+      gender: json['gender'] as String?,
+      birthDate:
+          json['birthDate'] == null
+              ? null
+              : DateTime.tryParse(json['birthDate'] as String),
+      avatarAsset: '',
+      avatarUrl: ApiConfig.mediaUrl(json['avatarUrl'] as String?),
+    );
   }
 
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
     return UserProfileModel(
-      id: json['id'] as String? ?? 'usr-001',
-      customerId: json['customerId'] as String? ?? 'CG-8829104',
-      fullName: json['fullName'] as String? ?? 'Krisna Pratama',
-      phoneNumber: json['phoneNumber'] as String? ?? '+62 812–3456–7890',
+      id: json['id'] as String? ?? '',
+      customerId: json['customerId'] as String? ?? '',
+      fullName: json['fullName'] as String? ?? '',
+      phoneNumber: json['phoneNumber'] as String? ?? '',
       isPhoneVerified: json['isPhoneVerified'] as bool? ?? true,
-      email: json['email'] as String? ?? 'krisna.pratama@email.com',
-      gender: json['gender'] as String? ?? 'Laki-laki',
-      birthDate: json['birthDate'] != null
-          ? DateTime.tryParse(json['birthDate'] as String) ??
-                DateTime(1995, 5, 14)
-          : DateTime(1995, 5, 14),
+      email: json['email'] as String? ?? '',
+      gender: json['gender'] as String?,
+      birthDate:
+          json['birthDate'] == null
+              ? null
+              : DateTime.tryParse(json['birthDate'] as String),
       avatarAsset:
-          json['avatarAsset'] as String? ?? 'assets/images/user_profile.jpeg',
-      password: json['password'] as String? ?? '321321',
+          json['avatarAsset'] as String? ?? '',
+      avatarUrl: ApiConfig.mediaUrl(json['avatarUrl'] as String?),
     );
   }
 }

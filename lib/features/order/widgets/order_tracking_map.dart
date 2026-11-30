@@ -19,158 +19,165 @@ class OrderTrackingMap extends StatefulWidget {
   final double height;
   final double borderRadius;
   final double controlsBottomInset;
-
   @override
   State<OrderTrackingMap> createState() => _OrderTrackingMapState();
 }
 
-class _OrderTrackingMapState extends State<OrderTrackingMap>
-    with SingleTickerProviderStateMixin {
+class _OrderTrackingMapState extends State<OrderTrackingMap> {
   late final MapController _mapController;
+  bool _mapReady = false;
+  bool _syncedDestination = false;
+  bool _syncedCleaner = false;
+  bool _userPanned = false;
+  Timer? _locationExpiryTimer;
 
-  // Koordinat Rute Nyata Malang (Malang City Point ke Mojolangu / Sigura-Gura)
-  // MCP -> Jl. Terusan Dieng -> Jl. Galunggung -> Jl. Sigura-gura -> Jl. Gajayana -> Mojolangu
-  static final List<LatLng> _malangRoutePoints = [
-    const LatLng(-7.97342, 112.61521), // 0: Malang City Point (MCP) / Start
-    const LatLng(-7.96985, 112.61385), // 1: Jl. Terusan Dieng
-    const LatLng(-7.96620, 112.61240), // 2: Simpang Galunggung
-    const LatLng(-7.96150, 112.61460), // 3: Jl. Bendungan Sigura-gura Barat
-    const LatLng(-7.95750, 112.61680), // 4: Jl. Bendungan Sigura-gura
-    const LatLng(-7.95380, 112.61890), // 5: Kampus UB / Jl. Gajayana
-    const LatLng(-7.94950, 112.62250), // 6: Jl. MT Haryono / Dinoyo
-    const LatLng(-7.94520, 112.62450), // 7: Jl. Candi Mendut
-    const LatLng(-7.94180, 112.62610), // 8: Jl. Simpang Mojolangu
-    const LatLng(
-      -7.93980,
-      112.62650,
-    ), // 9: Blk. N No.521 Mojolangu (Rumah Anda)
-  ];
+  bool get _hasDestination =>
+      widget.order.hasDestinationCoordinates &&
+      RoutePoint.isValid(
+        widget.order.destinationLatitude,
+        widget.order.destinationLongitude,
+      );
 
-  static final LatLng _destinationPoint = _malangRoutePoints.last;
+  bool get _hasCleaner =>
+      widget.order.hasCleanerCoordinates &&
+      RoutePoint.isValid(
+        widget.order.cleanerLatitude,
+        widget.order.cleanerLongitude,
+      );
 
-  late LatLng _currentCleanerPosition;
-  double _routeFraction = 0.45; // Default: dalamPerjalanan (tengah rute)
-  Timer? _simulationTimer;
-  bool _isSimulating = false;
+  bool get _isLocationStale =>
+      widget.order.backendBookingId != null &&
+      _hasCleaner &&
+      !widget.order.hasFreshCleanerLocation(DateTime.now());
+
+  LatLng? get _centerPoint {
+    if (_isTravelActive) {
+      return LatLng(
+        (_currentCleanerPosition.latitude + _destinationPoint.latitude) / 2,
+        (_currentCleanerPosition.longitude + _destinationPoint.longitude) / 2,
+      );
+    }
+    if (_isTravelStage && _hasCleaner) return _currentCleanerPosition;
+    if (_hasDestination) return _destinationPoint;
+    return null;
+  }
+
+  void _scheduleInitialSync() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_mapReady || _centerPoint == null) return;
+      final hasCleaner = _isTravelStage && _hasCleaner;
+      if ((_hasDestination && !_syncedDestination) ||
+          (hasCleaner && !_syncedCleaner)) {
+        if (!_userPanned) _recenterMap();
+        _syncedDestination = _hasDestination;
+        _syncedCleaner = hasCleaner;
+      }
+    });
+  }
+
+  void _scheduleLocationExpiry() {
+    _locationExpiryTimer?.cancel();
+    final timestamp = widget.order.locationUpdatedAt;
+    if (widget.order.backendBookingId == null || timestamp == null) return;
+    final remaining = timestamp
+        .add(const Duration(minutes: 5))
+        .difference(DateTime.now());
+    if (remaining <= Duration.zero) return;
+    _locationExpiryTimer = Timer(remaining, () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  LatLng get _destinationPoint => LatLng(
+    widget.order.destinationLatitude,
+    widget.order.destinationLongitude,
+  );
+
+  bool get _isTravelStage =>
+      widget.order.stage == OrderStatusStage.ditugaskan ||
+      widget.order.stage == OrderStatusStage.dalamPerjalanan;
+
+  bool get _isTravelActive => _isTravelStage && _hasDestination && _hasCleaner;
+
+  List<LatLng> get _routePoints => widget.order.routePoints
+      .map((point) => LatLng(point.latitude, point.longitude))
+      .toList(growable: false);
+
+  LatLng get _currentCleanerPosition =>
+      LatLng(widget.order.cleanerLatitude, widget.order.cleanerLongitude);
 
   @override
   void initState() {
     super.initState();
     _mapController = MapController();
-    _updatePositionFromStage(widget.order.stage);
+    _syncedDestination = _hasDestination;
+    _syncedCleaner = _isTravelStage && _hasCleaner;
+    _scheduleLocationExpiry();
   }
 
   @override
   void didUpdateWidget(covariant OrderTrackingMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.order.stage != widget.order.stage && !_isSimulating) {
-      setState(() {
-        _updatePositionFromStage(widget.order.stage);
-      });
+    if (oldWidget.order.orderNumber != widget.order.orderNumber) {
+      _userPanned = false;
+      _syncedDestination = false;
+      _syncedCleaner = false;
     }
+    _scheduleLocationExpiry();
+    _scheduleInitialSync();
   }
 
   @override
   void dispose() {
-    _simulationTimer?.cancel();
+    _locationExpiryTimer?.cancel();
     _mapController.dispose();
     super.dispose();
   }
 
-  void _updatePositionFromStage(OrderStatusStage stage) {
-    switch (stage) {
-      case OrderStatusStage.dikonfirmasi:
-        _routeFraction = 0.05;
-        break;
-      case OrderStatusStage.ditugaskan:
-        _routeFraction = 0.20;
-        break;
-      case OrderStatusStage.dalamPerjalanan:
-        _routeFraction = 0.50;
-        break;
-      case OrderStatusStage.sedangDikerjakan:
-      case OrderStatusStage.selesai:
-        _routeFraction = 1.0;
-        break;
-    }
-    _currentCleanerPosition = _interpolatePointOnRoute(_routeFraction);
-  }
-
-  LatLng _interpolatePointOnRoute(double fraction) {
-    final clamped = fraction.clamp(0.0, 1.0);
-    final totalSegments = _malangRoutePoints.length - 1;
-    final targetSegmentFloat = clamped * totalSegments;
-    final segmentIndex = targetSegmentFloat.floor().clamp(0, totalSegments - 1);
-    final segmentFraction = targetSegmentFloat - segmentIndex;
-
-    final p1 = _malangRoutePoints[segmentIndex];
-    final p2 = _malangRoutePoints[segmentIndex + 1];
-
-    final lat = p1.latitude + (p2.latitude - p1.latitude) * segmentFraction;
-    final lng = p1.longitude + (p2.longitude - p1.longitude) * segmentFraction;
-    return LatLng(lat, lng);
-  }
-
-  void _toggleSimulation() {
-    if (_isSimulating) {
-      _simulationTimer?.cancel();
-      setState(() {
-        _isSimulating = false;
-      });
-      return;
-    }
-
-    setState(() {
-      _isSimulating = true;
-      if (_routeFraction >= 0.98) {
-        _routeFraction = 0.05;
-      }
-    });
-
-    _simulationTimer = Timer.periodic(const Duration(milliseconds: 300), (
-      timer,
-    ) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-
-      setState(() {
-        _routeFraction += 0.035;
-        if (_routeFraction >= 1.0) {
-          _routeFraction = 1.0;
-          _isSimulating = false;
-          timer.cancel();
-        }
-        _currentCleanerPosition = _interpolatePointOnRoute(_routeFraction);
-      });
-    });
-  }
-
   void _recenterMap() {
-    _mapController.move(
-      LatLng(
-        (_currentCleanerPosition.latitude + _destinationPoint.latitude) / 2,
-        (_currentCleanerPosition.longitude + _destinationPoint.longitude) / 2,
-      ),
-      14.3,
-    );
+    final center = _centerPoint;
+    if (!_mapReady || center == null) return;
+    if (_isTravelActive) {
+      _mapController.fitCamera(
+        CameraFit.coordinates(
+          coordinates: [_currentCleanerPosition, _destinationPoint],
+          padding: const EdgeInsets.all(52),
+          maxZoom: 14.3,
+        ),
+      );
+    } else {
+      _mapController.move(center, 14.3);
+    }
   }
 
   String get _remainingDistanceLabel {
-    if (_routeFraction >= 0.95) {
-      return 'Tiba di lokasi';
+    if (!_hasDestination) {
+      return 'Titik tujuan belum tersedia';
     }
-    final distanceKm = ((1.0 - _routeFraction) * 4.2).clamp(0.3, 4.2);
-    return '${distanceKm.toStringAsFixed(1)} km lagi';
+    if (widget.order.stage == OrderStatusStage.dikonfirmasi) {
+      return 'Menunggu cleaner berangkat';
+    }
+    if (_isTravelStage && !_hasCleaner) {
+      return 'Menunggu lokasi cleaner';
+    }
+    if (_isTravelStage && _isLocationStale) {
+      return 'Lokasi terakhir · menunggu GPS';
+    }
+    if (!_isTravelActive) return 'Cleaner sudah tiba';
+    return widget.order.distanceKm;
+  }
+
+  String get _routeTitle {
+    if (!_hasDestination) return 'Alamat belum memiliki titik';
+    if (_isTravelActive) return '${widget.order.originLocation} ➔ Tujuan';
+    return 'Status perjalanan';
   }
 
   @override
   Widget build(BuildContext context) {
-    final centerPoint = LatLng(
-      (_currentCleanerPosition.latitude + _destinationPoint.latitude) / 2,
-      (_currentCleanerPosition.longitude + _destinationPoint.longitude) / 2,
-    );
+    final centerPoint = _centerPoint;
+    final cleanerPosition = _hasCleaner ? _currentCleanerPosition : null;
+    final showRoute = _isTravelActive && _routePoints.length >= 2;
 
     return Container(
       height: widget.height,
@@ -192,80 +199,88 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
         child: Stack(
           children: [
             // Peta Nyata OSM menggunakan flutter_map
-            FlutterMap(
-              mapController: _mapController,
-              options: MapOptions(
-                initialCenter: centerPoint,
-                initialZoom: 14.2,
-                minZoom: 11.5,
-                maxZoom: 17.5,
-                interactionOptions: const InteractionOptions(
-                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+            if (centerPoint == null)
+              const Center(child: Text('Menunggu koordinat lokasi'))
+            else
+              FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  onPositionChanged: (_, hasGesture) {
+                    if (hasGesture) _userPanned = true;
+                  },
+                  initialCenter: centerPoint,
+                  initialZoom: 14.2,
+                  initialCameraFit: _isTravelActive
+                      ? CameraFit.coordinates(
+                          coordinates: [
+                            _currentCleanerPosition,
+                            _destinationPoint,
+                          ],
+                          padding: const EdgeInsets.all(52),
+                          maxZoom: 14.3,
+                        )
+                      : null,
+                  maxZoom: 17.5,
+                  onMapReady: () {
+                    _mapReady = true;
+                    _scheduleInitialSync();
+                  },
+                  interactionOptions: const InteractionOptions(
+                    flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                  ),
                 ),
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.example.cleango_app',
-                ),
-                // Garis Polyline Rute Nyata Malang
-                PolylineLayer(
-                  polylines: [
-                    // Outer border jalur rute (putih)
-                    Polyline(
-                      points: _malangRoutePoints,
-                      strokeWidth: 7.0,
-                      color: Colors.white.withValues(alpha: 0.85),
+                children: [
+                  TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.example.cleango_app',
+                  ),
+                  if (showRoute)
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: _routePoints,
+                          strokeWidth: 7.0,
+                          color: Colors.white.withValues(alpha: 0.85),
+                        ),
+                        Polyline(
+                          points: _routePoints,
+                          strokeWidth: 4.5,
+                          color: _isLocationStale
+                              ? const Color(0xFF64748B)
+                              : const Color(0xFF00685F),
+                        ),
+                      ],
                     ),
-                    // Garis rute utama teal
-                    Polyline(
-                      points: _malangRoutePoints,
-                      strokeWidth: 4.5,
-                      color: const Color(0xFF00685F),
-                    ),
-                  ],
-                ),
-                MarkerLayer(
-                  markers: [
-                    // 1. Marker Tujuan (Rumah Anda)
-                    Marker(
-                      point: _destinationPoint,
-                      width: 110,
-                      height: 70,
-                      child: _buildDestinationMarker(),
-                    ),
-                    // 2. Marker Cleaner Siti yang Bergerak
-                    Marker(
-                      point: _currentCleanerPosition,
-                      width: 120,
-                      height: 72,
+                  if (cleanerPosition != null && _isTravelStage)
+                    TweenAnimationBuilder<LatLng>(
+                      key: ValueKey(widget.order.orderNumber),
+                      duration:
+                          _isLocationStale ||
+                              MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 750),
+                      tween: _LocationTween(cleanerPosition),
                       child: _buildCleanerMarker(),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                      builder: (_, position, child) =>
+                          _mapMarkers(position, child),
+                    )
+                  else
+                    _mapMarkers(),
+                  const RichAttributionWidget(
+                    attributions: [
+                      TextSourceAttribution('OpenStreetMap contributors'),
+                    ],
+                  ),
+                ],
+              ),
 
-            // Kontrol simulasi di kiri bawah area peta.
             Positioned(
               left: 12,
               bottom: widget.controlsBottomInset,
-              child: Row(
-                children: [
-                  _buildMapActionPill(
-                    icon: _isSimulating
-                        ? Icons.pause_rounded
-                        : Icons.play_arrow_rounded,
-                    label: _isSimulating ? 'Pause' : 'Simulasi',
-                    onTap: _toggleSimulation,
-                    isHighlighted: _isSimulating,
-                  ),
-                  const SizedBox(width: 7),
-                  _buildMiniCircleButton(
-                    icon: Icons.my_location_rounded,
-                    onTap: _recenterMap,
-                  ),
-                ],
+              child: _buildMiniCircleButton(
+                icon: Icons.my_location_rounded,
+                onTap: _recenterMap,
               ),
             ),
 
@@ -276,7 +291,7 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 9,
-                  vertical: 4.5,
+                  vertical: 3.5,
                 ),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.92),
@@ -305,9 +320,9 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'MCP ➔ Sigura-Gura',
-                          style: TextStyle(
+                        Text(
+                          _routeTitle,
+                          style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
@@ -316,11 +331,13 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
                         ),
                         Text(
                           _remainingDistanceLabel,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 9.5,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFF00685F),
+                            color: _isLocationStale
+                                ? const Color(0xFF64748B)
+                                : const Color(0xFF00685F),
                           ),
                         ),
                       ],
@@ -335,7 +352,26 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
     );
   }
 
+  Widget _mapMarkers([LatLng? cleanerPosition, Widget? cleaner]) => MarkerLayer(
+    markers: [
+      if (_hasDestination)
+        Marker(
+          point: _destinationPoint,
+          width: 110,
+          height: 80,
+          child: _buildDestinationMarker(),
+        ),
+      if (cleanerPosition != null && cleaner != null)
+        Marker(point: cleanerPosition, width: 120, height: 72, child: cleaner),
+    ],
+  );
+
   Widget _buildCleanerMarker() {
+    final label = _isLocationStale
+        ? 'Lokasi terakhir'
+        : widget.order.cleanerName.split(' ').first.isNotEmpty
+        ? '${widget.order.cleanerName.split(' ').first} (Cleaner)'
+        : 'Cleaner';
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -344,7 +380,9 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
           width: 36,
           height: 36,
           decoration: BoxDecoration(
-            color: const Color(0xFF008378),
+            color: _isLocationStale
+                ? const Color(0xFF64748B)
+                : const Color(0xFF008378),
             shape: BoxShape.circle,
             border: Border.all(color: Colors.white, width: 2.2),
             boxShadow: const [
@@ -366,11 +404,16 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
         const SizedBox(height: 2),
         // Label Pill Cleaner
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFF2DD4BF), width: 1.2),
+            border: Border.all(
+              color: _isLocationStale
+                  ? const Color(0xFF94A3B8)
+                  : const Color(0xFF2DD4BF),
+              width: 1.2,
+            ),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x18000000),
@@ -380,11 +423,11 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
             ],
           ),
           child: Text(
-            widget.order.cleanerName.split(' ').first.isNotEmpty
-                ? '${widget.order.cleanerName.split(' ').first} (Cleaner)'
-                : 'Siti (Cleaner)',
-            style: const TextStyle(
-              color: Color(0xFF0F766E),
+            label,
+            style: TextStyle(
+              color: _isLocationStale
+                  ? const Color(0xFF64748B)
+                  : const Color(0xFF0F766E),
               fontFamily: 'Inter',
               fontSize: 10,
               fontWeight: FontWeight.w700,
@@ -449,56 +492,6 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
     );
   }
 
-  Widget _buildMapActionPill({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    bool isHighlighted = false,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        decoration: BoxDecoration(
-          color: isHighlighted ? const Color(0xFF00685F) : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isHighlighted
-                ? const Color(0xFF00685F)
-                : const Color(0xFFCBD5E1),
-          ),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x14000000),
-              blurRadius: 4,
-              offset: Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 14,
-              color: isHighlighted ? Colors.white : const Color(0xFF00685F),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: isHighlighted ? Colors.white : const Color(0xFF0F172A),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildMiniCircleButton({
     required IconData icon,
     required VoidCallback onTap,
@@ -524,4 +517,14 @@ class _OrderTrackingMapState extends State<OrderTrackingMap>
       ),
     );
   }
+}
+
+class _LocationTween extends Tween<LatLng> {
+  _LocationTween(LatLng point) : super(begin: point, end: point);
+
+  @override
+  LatLng lerp(double t) => LatLng(
+    begin!.latitude + (end!.latitude - begin!.latitude) * t,
+    begin!.longitude + (end!.longitude - begin!.longitude) * t,
+  );
 }

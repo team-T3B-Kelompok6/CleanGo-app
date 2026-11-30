@@ -2,7 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/constants/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/app_dialog.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../address/controllers/address_controller.dart';
+import '../../auth/controllers/auth_session_controller.dart';
+import '../../auth/pages/forgot_password_page.dart';
+import '../../booking/controllers/booking_controller.dart';
 import '../controllers/change_password_controller.dart';
 import '../controllers/profile_controller.dart';
 
@@ -15,6 +22,7 @@ class ChangePasswordPage extends StatefulWidget {
 
 class _ChangePasswordPageState extends State<ChangePasswordPage> {
   late final ChangePasswordController _passwordController;
+  bool _isSubmitting = false;
   final TextEditingController _currentPassTextController =
       TextEditingController();
   final TextEditingController _newPassTextController = TextEditingController();
@@ -36,148 +44,82 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
     super.dispose();
   }
 
-  void _handleSubmit() {
+  Future<void> _handleSubmit() async {
     FocusScope.of(context).unfocus();
-    final profileController = context.read<ProfileController>();
-    final activePassword = profileController.password;
+    if (_isSubmitting) return;
 
-    final isValid = _passwordController.validate(activePassword);
+    // The backend verifies the current password, so only the form shape is
+    // checked here (null skips the legacy local comparison).
+    final isValid = _passwordController.validate(null);
     if (!isValid) {
+      AppNotice.show(
+        context,
+        'Kata sandi belum dapat diperbarui. Periksa kembali isian Anda.',
+        type: AppNoticeType.error,
+      );
       return;
     }
 
-    final success = profileController.changePassword(
+    setState(() => _isSubmitting = true);
+    final profileController = context.read<ProfileController>();
+    final success = await profileController.changePasswordRemote(
       currentPassword: _passwordController.currentPassword,
       newPassword: _passwordController.newPassword,
     );
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
 
     if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Row(
-            children: [
-              Icon(
-                Icons.check_circle_outline_rounded,
-                color: Colors.white,
-                size: 20,
-              ),
-              SizedBox(width: 10),
-              Text(
-                'Kata sandi berhasil diperbarui!',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontFamily: AppTheme.fontFamily,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: AppColors.primary,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        ),
+      // The server revoked every token issued before this change, so the app
+      // must sign in again with the new password.
+      final addresses = _readOrNull<AddressController>();
+      final booking = _readOrNull<BookingController>();
+      await context.read<AuthSessionController>().signOut();
+      await _clearLocalCustomerData(addresses, booking);
+      if (!mounted) return;
+      AppNotice.show(
+        context,
+        'Kata sandi diperbarui. Silakan masuk dengan kata sandi baru.',
       );
-      Navigator.of(context).pop();
+      Navigator.of(context)
+          .pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+      return;
+    }
+
+    final error = profileController.error;
+    if (error != null && error.contains('lama salah')) {
+      _passwordController.setCurrentPasswordError('Kata sandi saat ini salah.');
+    }
+    AppNotice.show(
+      context,
+      error ?? 'Kata sandi belum dapat diperbarui. Coba lagi.',
+      type: AppNoticeType.error,
+    );
+  }
+
+  Future<void> _clearLocalCustomerData(
+    AddressController? addresses,
+    BookingController? booking,
+  ) async {
+    try {
+      await addresses?.clearLocal();
+    } catch (_) {}
+    try {
+      await booking?.clearDraft();
+    } catch (_) {}
+  }
+
+  T? _readOrNull<T>() {
+    try {
+      return context.read<T>();
+    } catch (_) {
+      return null;
     }
   }
 
   void _showForgotPasswordModal() {
-    final profile = context.read<ProfileController>().profile;
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            16,
-            24,
-            MediaQuery.of(context).viewInsets.bottom + 24,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 40,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFCBD5E1),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const Icon(
-                Icons.lock_reset_rounded,
-                size: 48,
-                color: Color(0xFF00685F),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Lupa Kata Sandi?',
-                style: TextStyle(
-                  color: Color(0xFF0F172A),
-                  fontFamily: AppTheme.fontFamily,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Kode verifikasi pemulihan sandi dapat dikirimkan ke nomor terverifikasi ${profile.phoneNumber} atau email ${profile.email}.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Color(0xFF64748B),
-                  fontFamily: AppTheme.fontFamily,
-                  fontSize: 13,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'Tautan pemulihan dikirim ke email Anda.',
-                        ),
-                        backgroundColor: AppColors.primary,
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF00685F),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                  child: const Text(
-                    'Kirim Tautan Pemulihan',
-                    style: TextStyle(
-                      fontFamily: AppTheme.fontFamily,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const ForgotPasswordPage()),
     );
   }
 
@@ -185,51 +127,21 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
     showDialog<void>(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: const Text(
-            'Reset Form?',
-            style: TextStyle(
-              color: Color(0xFF0F172A),
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          content: const Text(
-            'Apakah Anda ingin mengosongkan seluruh isian kata sandi di layar ini?',
-            style: TextStyle(
-              color: Color(0xFF475569),
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 13.5,
-              height: 1.45,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Batal'),
-            ),
-            TextButton(
-              onPressed: () {
-                _currentPassTextController.clear();
-                _newPassTextController.clear();
-                _confirmPassTextController.clear();
-                _passwordController.reset();
-                Navigator.pop(context);
-              },
-              child: const Text(
-                'Kosongkan',
-                style: TextStyle(
-                  color: Colors.red,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
+        return AppDialog(
+          title: 'Kosongkan isian?',
+          message: 'Semua isian kata sandi di halaman ini akan dikosongkan.',
+          cancelLabel: 'Batal',
+          onCancel: () => Navigator.pop(context),
+          confirmLabel: 'Kosongkan',
+          isDestructive: true,
+          onConfirm: () {
+            _currentPassTextController.clear();
+            _newPassTextController.clear();
+            _confirmPassTextController.clear();
+            _passwordController.reset();
+            Navigator.pop(context);
+            AppNotice.show(this.context, 'Isian kata sandi sudah dikosongkan.');
+          },
         );
       },
     );
@@ -299,7 +211,7 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
                         const SizedBox(height: 8),
                         _buildPasswordField(
                           controller: _newPassTextController,
-                          hint: 'Minimal 8 karakter baru',
+                          hint: '8-32 karakter baru',
                           prefixIcon: Icons.vpn_key_outlined,
                           isVisible: _passwordController.isNewPasswordVisible,
                           onToggleVisibility:
@@ -373,13 +285,16 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
               padding: EdgeInsets.zero,
             ),
           ),
-          const Text(
-            'Ubah Kata Sandi',
-            style: TextStyle(
-              color: Color(0xFF0F172A),
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
+          const Expanded(
+            child: Text(
+              'Ubah Kata Sandi',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Color(0xFF0F172A),
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           GestureDetector(
@@ -683,7 +598,7 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
           ),
           const SizedBox(height: 12),
           _buildCheckItem(
-            text: 'Minimal 8 karakter',
+            text: '8-32 karakter',
             isSatisfied: _passwordController.hasMinLength,
           ),
           const SizedBox(height: 10),
@@ -752,7 +667,7 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
             width: double.infinity,
             height: 50,
             child: ElevatedButton(
-              onPressed: _handleSubmit,
+              onPressed: _isSubmitting ? null : _handleSubmit,
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF00685F),
                 foregroundColor: Colors.white,
@@ -761,22 +676,34 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
                   borderRadius: BorderRadius.circular(14),
                 ),
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.check_rounded, color: Colors.white, size: 20),
-                  SizedBox(width: 8),
-                  Text(
-                    'Simpan Kata Sandi',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontFamily: AppTheme.fontFamily,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
+              child: _isSubmitting
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.check_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Simpan Kata Sandi',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontFamily: AppTheme.fontFamily,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
           const SizedBox(height: 10),

@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/app_notice.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../booking/controllers/booking_controller.dart';
 import '../controllers/address_controller.dart';
 import '../controllers/address_form_controller.dart';
@@ -59,6 +60,11 @@ class _EditAddressPageState extends State<EditAddressPage> {
     }
 
     if (!_formKey.currentState!.validate()) {
+      AppNotice.show(
+        context,
+        'Alamat belum dapat disimpan. Periksa kembali isian Anda.',
+        type: AppNoticeType.error,
+      );
       return;
     }
 
@@ -67,24 +73,31 @@ class _EditAddressPageState extends State<EditAddressPage> {
     final updated = _addressForm.updateAddress(widget.address);
 
     final addressController = context.read<AddressController>();
-    addressController.updateAddress(updated);
-
-    if (_isPrimary) {
-      context.read<BookingController>().updateAddress(
-        updated.toCleaningAddress(),
-        addressId: updated.id,
+    if (!await addressController.updateRemote(updated)) {
+      if (!mounted) return;
+      setState(() => _addressForm.setSaving(false));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            addressController.error ?? 'Gagal memperbarui alamat.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
+      return;
     }
 
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Alamat berhasil diperbarui!'),
-        backgroundColor: AppColors.primary,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    final booking = context.read<BookingController>();
+    if (booking.addressId == updated.id ||
+        (booking.addressId == null && _isPrimary)) {
+      booking.updateAddress(updated.toCleaningAddress(), addressId: updated.id);
+    }
+
+    if (!mounted) return;
+
+    AppNotice.show(context, 'Alamat berhasil diperbarui.');
 
     Navigator.of(context).pop();
   }
@@ -114,16 +127,29 @@ class _EditAddressPageState extends State<EditAddressPage> {
     DeleteAddressDialog.show(
       context,
       addressLabel: widget.address.title,
-      onConfirm: () {
-        context.read<AddressController>().deleteAddress(widget.address.id);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Alamat "${widget.address.title}" berhasil dihapus.'),
-            backgroundColor: AppColors.slate900,
-            behavior: SnackBarBehavior.floating,
-          ),
+      onConfirm: () async {
+        final addressController = context.read<AddressController>();
+        final removed = await addressController.deleteRemote(
+          widget.address.id,
         );
-        Navigator.of(context).pop();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          removed
+              ? SnackBar(
+                  content: Text(
+                    'Alamat "${widget.address.title}" berhasil dihapus.',
+                  ),
+                  backgroundColor: AppColors.slate900,
+                  behavior: SnackBarBehavior.floating,
+                )
+              : SnackBar(
+                  content: Text(
+                    addressController.error ?? 'Gagal menghapus alamat.',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                ),
+        );
+        if (removed) Navigator.of(context).pop();
       },
     );
   }

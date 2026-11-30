@@ -1,24 +1,65 @@
 import 'dart:math' as math;
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/app_notice.dart';
 import '../../../shared/widgets/chatbot_icon.dart';
 import '../controllers/chatbot_controller.dart';
+import '../models/chat_message.dart';
+import '../data/chatbot_repository.dart';
+import '../data/chat_history_store.dart';
+import 'chat_image_page.dart';
 
 class ChatbotPage extends StatefulWidget {
-  const ChatbotPage({super.key});
+  const ChatbotPage({
+    super.key,
+    this.repository,
+    this.history,
+    this.initialMessage,
+  });
+
+  final ChatbotGateway? repository;
+  final ChatHistoryStore? history;
+  final String? initialMessage;
 
   @override
   State<ChatbotPage> createState() => _ChatbotPageState();
 }
 
-class _ChatbotPageState extends State<ChatbotPage> {
-  final ChatbotController _chatbotController = ChatbotController();
+class _ChatbotPageState extends State<ChatbotPage> with WidgetsBindingObserver {
+  late final ChatbotController _chatbotController = ChatbotController(
+    repository: widget.repository,
+    history: widget.history,
+  );
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  late final Future<List<ChatSuggestion>> _suggestions = _chatbotController
+      .loadSuggestions();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      WidgetsBinding.instance.addObserver(this);
+      if (!mounted) return;
+      final message = widget.initialMessage?.trim() ?? '';
+      if (message.isNotEmpty) {
+        _messageController.text = message;
+        _handleMessageChanged(message);
+        unawaited(_sendMessage());
+      } else {
+        unawaited(
+          _chatbotController.restoreHistory().then((_) {
+            if (mounted) _scrollToEnd();
+          }),
+        );
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -32,12 +73,100 @@ class _ChatbotPageState extends State<ChatbotPage> {
     _chatbotController.updateDraft(value);
   }
 
-  void _sendMessage() {
-    if (!_chatbotController.sendMessage(_messageController.text)) return;
-    _messageController.clear();
+  void _sendSuggestedQuestion(String question) {
+    if (_chatbotController.isSending) return;
+    _messageController.text = question;
+    _handleMessageChanged(question);
+    unawaited(_sendMessage());
+  }
 
+  Future<void> _sendMessage() async {
+    final message = _messageController.text.trim();
+    if (message.isEmpty || _chatbotController.isSending) return;
+    if (message.length > 2000) {
+      AppNotice.show(
+        context,
+        'Pesan maksimal 2000 karakter.',
+        type: AppNoticeType.error,
+      );
+      return;
+    }
+    final pending = _chatbotController.sendMessage(message);
+    _messageController.clear();
+    await _handleReply(pending);
+  }
+
+  Future<void> _handleReply(Future<bool> pending) async {
+    _scrollToEnd();
+    final sent = await pending;
+    if (mounted && sent) {
+      _scrollToEnd();
+      if (_chatbotController.messages.isNotEmpty &&
+          _chatbotController.messages.last.failed) {
+        AppNotice.show(
+          context,
+          'Boo belum bisa menjawab. Ketuk Coba lagi untuk mengulang.',
+          type: AppNoticeType.error,
+        );
+      }
+    }
+  }
+
+  Future<void> _copyMessage(ChatMessage message) async {
+    await Clipboard.setData(ClipboardData(text: message.content));
+    if (mounted) AppNotice.show(context, 'Teks disalin.');
+  }
+
+  Future<void> _editMessage(ChatMessage message) async {
+    final formKey = GlobalKey<FormState>();
+    var draft = message.content;
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Edit pesan'),
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            initialValue: message.content,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 5,
+            maxLength: 2000,
+            onChanged: (value) => draft = value.trim(),
+            validator: (value) => value == null || value.trim().isEmpty
+                ? 'Isi pesan terlebih dahulu.'
+                : null,
+            decoration: const InputDecoration(labelText: 'Pesan'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formKey.currentState!.validate()) {
+                Navigator.pop(dialogContext, draft);
+              }
+            },
+            child: const Text('Kirim ulang'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && edited != null) {
+      await _handleReply(_chatbotController.editMessage(message, edited));
+    }
+  }
+
+  void _retryMessage(ChatMessage message) {
+    unawaited(_handleReply(_chatbotController.retryMessage(message)));
+  }
+
+  void _scrollToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients) return;
+      if (!mounted || !_scrollController.hasClients) return;
       _scrollController.animateTo(
         _scrollController.position.maxScrollExtent,
         duration: const Duration(milliseconds: 240),
@@ -74,13 +203,79 @@ class _ChatbotPageState extends State<ChatbotPage> {
                           : _MessageList(
                               controller: _scrollController,
                               messages: _chatbotController.messages,
+                              isSending: _chatbotController.isSending,
+                              latestUserMessage:
+                                  _chatbotController.latestUserMessage,
+                              onCopy: _copyMessage,
+                              onEdit: _editMessage,
+                              onRetry: _retryMessage,
                             ),
+                    ),
+                    if (_chatbotController.faqNextPage != null)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: _chatbotController.isSending
+                              ? null
+                              : () => _sendSuggestedQuestion(
+                                  'FAQ halaman ${_chatbotController.faqNextPage}',
+                                ),
+                          child: const Text('FAQ lainnya'),
+                        ),
+                      ),
+                    if (_chatbotController.historyUnavailable)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 16),
+                        child: Text(
+                          'Riwayat belum dapat disimpan atau dimuat di perangkat ini.',
+                        ),
+                      ),
+                    FutureBuilder<List<ChatSuggestion>>(
+                      future: _suggestions,
+                      builder: (context, snapshot) {
+                        final items =
+                            (snapshot.hasData && snapshot.data!.isNotEmpty)
+                            ? snapshot.data!
+                            : const [
+                                ChatSuggestion(
+                                  question: 'FAQ',
+                                  source: 'faq-menu',
+                                ),
+                                ChatSuggestion(
+                                  question: 'Apa saja layanan CleanGo?',
+                                  source: 'knowledge',
+                                ),
+                                ChatSuggestion(
+                                  question: 'Bagaimana cara booking?',
+                                  source: 'knowledge',
+                                ),
+                                ChatSuggestion(
+                                  question: 'Bagaimana cara pembayaran?',
+                                  source: 'knowledge',
+                                ),
+                                ChatSuggestion(
+                                  question: 'Cek status pesanan',
+                                  source: 'knowledge',
+                                ),
+                              ];
+                        return _HorizontalSuggestionChips(
+                          suggestions: items,
+                          onSelected: _sendSuggestedQuestion,
+                        );
+                      },
                     ),
                     _ChatInput(
                       controller: _messageController,
-                      hasMessage: _chatbotController.hasMessage,
+                      hasMessage:
+                          _chatbotController.hasMessage &&
+                          !_chatbotController.isSending,
                       onChanged: _handleMessageChanged,
                       onSend: _sendMessage,
+                      onImage: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const ChatImagePage(),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -112,7 +307,7 @@ class _ChatbotHeader extends StatelessWidget {
                   ChatbotIcon(size: 32),
                   SizedBox(width: 9),
                   Text(
-                    'Boo',
+                    'Boo · CS AI',
                     style: TextStyle(
                       color: AppColors.heading,
                       fontSize: 17,
@@ -165,6 +360,37 @@ class _HeaderBackButton extends StatelessWidget {
   }
 }
 
+class _HorizontalSuggestionChips extends StatelessWidget {
+  const _HorizontalSuggestionChips({
+    required this.suggestions,
+    required this.onSelected,
+  });
+  final List<ChatSuggestion> suggestions;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 48,
+    child: ListView.separated(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      scrollDirection: Axis.horizontal,
+      itemCount: suggestions.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 8),
+      itemBuilder: (context, index) {
+        final item = suggestions[index];
+        return ActionChip(
+          label: Text(
+            item.question,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onPressed: () => onSelected(item.question),
+        );
+      },
+    ),
+  );
+}
+
 class _ChatbotWelcome extends StatelessWidget {
   const _ChatbotWelcome();
 
@@ -180,13 +406,13 @@ class _ChatbotWelcome extends StatelessWidget {
             child: Column(
               children: [
                 SizedBox(height: topSpace),
-                const _WelcomeOrb(),
+                const ChatbotIcon(size: 80),
                 const SizedBox(height: 30),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 310),
                   child: const Text.rich(
                     TextSpan(
-                      text: 'Hai, saya adalah Boo, asisten rumah pribadi Anda dari ',
+                      text: 'Hai, saya Boo, Customer Service AI dari ',
                       children: [
                         TextSpan(
                           text: 'CleanGo',
@@ -196,8 +422,7 @@ class _ChatbotWelcome extends StatelessWidget {
                           ),
                         ),
                         TextSpan(
-                          text:
-                              '. Apa yang bisa saya bantu untuk Anda hari ini?',
+                          text: '. Saya siap membantu layanan, booking, dan kendala Anda. Ada yang bisa saya bantu?',
                         ),
                       ],
                     ),
@@ -219,75 +444,24 @@ class _ChatbotWelcome extends StatelessWidget {
   }
 }
 
-class _WelcomeOrb extends StatelessWidget {
-  const _WelcomeOrb();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox.square(
-      dimension: 112,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: 106,
-            height: 106,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [Color(0x6636D7C8), Color(0x1A75E5D8), Colors.white],
-                stops: [0, 0.52, 1],
-              ),
-            ),
-          ),
-          Container(
-            width: 64,
-            height: 64,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                center: Alignment(-0.22, -0.28),
-                colors: [
-                  Color(0xFFFFFFFF),
-                  Color(0xFFE6FFF9),
-                  Color(0xFF8FE3D8),
-                  Color(0xFFF9D675),
-                ],
-                stops: [0, 0.38, 0.73, 1],
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x3334C8B8),
-                  blurRadius: 20,
-                  spreadRadius: 3,
-                ),
-              ],
-            ),
-          ),
-          Positioned(
-            right: 15,
-            bottom: 18,
-            child: Container(
-              width: 17,
-              height: 17,
-              decoration: BoxDecoration(
-                color: const Color(0xFF65D5C8),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 3),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _MessageList extends StatelessWidget {
-  const _MessageList({required this.controller, required this.messages});
+  const _MessageList({
+    required this.controller,
+    required this.messages,
+    required this.isSending,
+    required this.latestUserMessage,
+    required this.onCopy,
+    required this.onEdit,
+    required this.onRetry,
+  });
 
   final ScrollController controller;
-  final List<String> messages;
+  final List<ChatMessage> messages;
+  final bool isSending;
+  final ChatMessage? latestUserMessage;
+  final ValueChanged<ChatMessage> onCopy;
+  final ValueChanged<ChatMessage> onEdit;
+  final ValueChanged<ChatMessage> onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -295,40 +469,109 @@ class _MessageList extends StatelessWidget {
       controller: controller,
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(18, 22, 18, 18),
-      itemCount: messages.length,
+      itemCount: messages.length + (isSending ? 1 : 0),
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
+        if (index == messages.length) {
+          return const Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Boo sedang mengetik…',
+              semanticsLabel: 'Boo sedang menyiapkan jawaban',
+            ),
+          );
+        }
+        final message = messages[index];
+        final canEdit = !isSending && message == latestUserMessage;
+        final retryTarget =
+            !isSending &&
+                index > 0 &&
+                index == messages.length - 1 &&
+                !message.isUser &&
+                messages[index - 1] == latestUserMessage
+            ? latestUserMessage
+            : null;
         return Align(
-          alignment: Alignment.centerRight,
+          alignment: message.isUser
+              ? Alignment.centerRight
+              : Alignment.centerLeft,
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: MediaQuery.sizeOf(context).width * 0.76,
             ),
-            child: DecoratedBox(
-              decoration: const BoxDecoration(
-                color: AppColors.primaryAction,
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(18),
-                  topRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(5),
-                ),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 15,
-                  vertical: 11,
-                ),
-                child: Text(
-                  messages[index],
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    height: 1.45,
+            child: Column(
+              crossAxisAlignment: message.isUser
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: message.isUser
+                        ? AppColors.primaryAction
+                        : AppColors.slate100,
+                    borderRadius: BorderRadius.only(
+                      topLeft: Radius.circular(18),
+                      topRight: Radius.circular(18),
+                      bottomLeft: Radius.circular(18),
+                      bottomRight: Radius.circular(5),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 15,
+                      vertical: 11,
+                    ),
+                    child: Text(
+                      message.content,
+                      style: TextStyle(
+                        color: message.isUser
+                            ? Colors.white
+                            : AppColors.slate900,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        height: 1.45,
+                      ),
+                    ),
                   ),
                 ),
-              ),
+                Wrap(
+                  alignment: message.isUser
+                      ? WrapAlignment.end
+                      : WrapAlignment.start,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    IconButton(
+                      tooltip: 'Salin teks',
+                      icon: const Icon(Icons.content_copy),
+                      iconSize: 18,
+                      color: AppColors.slate600,
+                      onPressed: () => onCopy(message),
+                    ),
+                    if (canEdit)
+                      IconButton(
+                        tooltip: 'Edit pesan',
+                        icon: const Icon(Icons.edit),
+                        iconSize: 18,
+                        color: AppColors.slate600,
+                        onPressed: () => onEdit(message),
+                      ),
+                    if (retryTarget != null && message.failed)
+                      TextButton.icon(
+                        onPressed: () => onRetry(retryTarget),
+                        icon: const Icon(Icons.loop, size: 18),
+                        label: const Text('Coba lagi'),
+                      )
+                    else if (retryTarget != null)
+                      IconButton(
+                        tooltip: 'Coba lagi',
+                        icon: const Icon(Icons.loop),
+                        iconSize: 18,
+                        color: AppColors.slate600,
+                        onPressed: () => onRetry(retryTarget),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
         );
@@ -343,12 +586,14 @@ class _ChatInput extends StatelessWidget {
     required this.hasMessage,
     required this.onChanged,
     required this.onSend,
+    required this.onImage,
   });
 
   final TextEditingController controller;
   final bool hasMessage;
   final ValueChanged<String> onChanged;
   final VoidCallback onSend;
+  final VoidCallback onImage;
 
   @override
   Widget build(BuildContext context) {
@@ -371,6 +616,11 @@ class _ChatInput extends StatelessWidget {
         ),
         child: Row(
           children: [
+            IconButton(
+              tooltip: 'Analisis foto dengan Boo',
+              onPressed: onImage,
+              icon: const Icon(Icons.image_outlined),
+            ),
             Expanded(
               child: TextField(
                 controller: controller,
@@ -395,15 +645,9 @@ class _ChatInput extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            const Icon(
-              Icons.image_outlined,
-              color: AppColors.slate500,
-              size: 20,
-            ),
-            const SizedBox(width: 8),
             Semantics(
               button: true,
-              label: hasMessage ? 'Kirim pesan' : 'Pesan suara',
+              label: 'Kirim pesan',
               child: Material(
                 color: AppColors.primaryAction,
                 shape: const CircleBorder(),
@@ -413,7 +657,7 @@ class _ChatInput extends StatelessWidget {
                   child: SizedBox.square(
                     dimension: 40,
                     child: Icon(
-                      hasMessage ? Icons.send_rounded : Icons.mic_none_rounded,
+                      Icons.send_rounded,
                       color: Colors.white,
                       size: 20,
                     ),

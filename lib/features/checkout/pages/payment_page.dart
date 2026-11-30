@@ -3,16 +3,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/app_notice.dart';
 import '../../address/controllers/address_controller.dart';
 import '../../booking/controllers/booking_controller.dart';
 import '../../order/controllers/order_controller.dart';
 import '../../order/pages/order_status_page.dart';
 import '../../order/pages/orders_page.dart';
-import '../controllers/payment_countdown_controller.dart';
 import '../controllers/payment_flow_controller.dart';
 import '../domain/models/payment_method_model.dart';
 import '../widgets/payment_method_icon.dart';
+import 'midtrans_checkout_page.dart';
+import 'complete_booking_payment.dart';
 
 class PaymentPage extends StatefulWidget {
   const PaymentPage({
@@ -21,6 +24,7 @@ class PaymentPage extends StatefulWidget {
     required this.servicePrice,
     required this.platformFee,
     required this.discountAmount,
+    this.promoCode,
     super.key,
   });
 
@@ -29,29 +33,24 @@ class PaymentPage extends StatefulWidget {
   final int servicePrice;
   final int platformFee;
   final int discountAmount;
+  final String? promoCode;
 
   @override
   State<PaymentPage> createState() => _PaymentPageState();
 }
 
 class _PaymentPageState extends State<PaymentPage> {
-  static const _paymentFlowController = PaymentFlowController();
+  final _paymentFlowController = PaymentFlowController();
 
-  late final PaymentCountdownController _countdownController;
-
-  @override
-  void initState() {
-    super.initState();
-    _countdownController = PaymentCountdownController();
-  }
-
-  @override
-  void dispose() {
-    _countdownController.dispose();
-    super.dispose();
-  }
+  bool _isSubmitting = false;
 
   bool get _isCash => widget.method.type == PaymentMethodType.cash;
+
+  String _paymentDeadline(DateTime date) {
+    final local = date.toLocal();
+    return '${local.day}/${local.month}/${local.year}, '
+        '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -86,22 +85,62 @@ class _PaymentPageState extends State<PaymentPage> {
                       padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
                       child: Column(
                         children: [
-                          _PaymentCountdownCard(
-                            controller: _countdownController,
-                            isCash: _isCash,
-                          ),
-                          const SizedBox(height: 14),
                           _TotalPaymentCard(
                             method: widget.method,
                             totalPayment: widget.totalPayment,
                           ),
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 16),
+                          if (_isCash)
+                            const _CashInstructionCard()
+                          else
+                            _PaymentSurface(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    switch (_paymentFlowController
+                                        .payment
+                                        ?.status) {
+                                      'failed' => 'Pembayaran gagal',
+                                      'expired' => 'Waktu pembayaran berakhir',
+                                      _ => 'Menunggu pembayaran',
+                                    },
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _paymentFlowController.bookingId == null
+                                        ? 'Kode QRIS akan muncul di langkah berikutnya. Pesanan dikonfirmasi setelah pembayaran diterima.'
+                                        : 'Selesaikan pembayaran lalu cek status. Jika sudah membayar, jangan bayar ulang.',
+                                  ),
+                                  if (_paymentFlowController
+                                          .payment
+                                          ?.expiresAt !=
+                                      null) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      'Bayar sebelum ${_paymentDeadline(_paymentFlowController.payment!.expiresAt!)}',
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          if (!_isCash &&
+                              _paymentFlowController.bookingId != null)
+                            TextButton(
+                              onPressed: _isSubmitting
+                                  ? null
+                                  : () => _showPaymentInformation(context),
+                              child: const Text('Buka / Coba Lagi Pembayaran'),
+                            ),
+                          const SizedBox(height: 16),
                           _PaymentOrderCard(
                             serviceName: booking.service?.title ?? '-',
                             schedule:
                                 '${booking.formattedSelectedDate}, ${booking.formattedSelectedTime}',
-                            address:
-                                '${address.label}\n${address.street}, ${address.city}',
+                            address: '${address.label}\n${address.fullAddress}',
                             note: booking.note.trim().isEmpty
                                 ? 'Tidak ada catatan'
                                 : booking.note.trim(),
@@ -115,105 +154,106 @@ class _PaymentPageState extends State<PaymentPage> {
             ),
           ),
         ),
-        bottomNavigationBar: AnimatedBuilder(
-          animation: _countdownController,
-          builder: (context, _) => _PaymentActionBar(
-            label: _countdownController.isExpired
-                ? 'Waktu Pembayaran Berakhir'
-                : _isCash
-                ? 'Konfirmasi Pembayaran Tunai'
-                : 'Saya Sudah Membayar',
-            onPressed: _countdownController.isExpired
-                ? null
-                : () => _showPaymentInformation(context),
-          ),
+        bottomNavigationBar: _PaymentActionBar(
+          label: _isSubmitting
+              ? 'Memproses pesanan...'
+              : _isCash
+              ? 'Konfirmasi Pembayaran Tunai'
+              : _paymentFlowController.bookingId == null
+              ? 'Lanjutkan Pembayaran'
+              : 'Cek Status Pembayaran',
+          onPressed: _isSubmitting
+              ? null
+              : () => _showPaymentInformation(
+                  context,
+                  checkStatus: _paymentFlowController.bookingId != null,
+                ),
         ),
       ),
     );
   }
 
-  Future<void> _showPaymentInformation(BuildContext context) async {
-    final isSameDay = await _paymentFlowController.createOrder(
-      booking: context.read<BookingController>(),
-      addresses: context.read<AddressController>(),
-      orders: context.read<OrderController>(),
-      method: widget.method,
-      totalPayment: widget.totalPayment,
-      servicePrice: widget.servicePrice,
-      platformFee: widget.platformFee,
-      discountAmount: widget.discountAmount,
-    );
-    if (!context.mounted) return;
-
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        icon: const Icon(
-          Icons.check_circle_rounded,
-          color: AppColors.primaryAction,
-          size: 44,
-        ),
-        title: const Text(
-          'Pembayaran Berhasil!',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: AppColors.slate900,
-            fontFamily: AppTheme.fontFamily,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        content: Text(
-          _isCash
-              ? 'Pesanan berhasil dibuat. Siapkan pembayaran tunai ${widget.totalPayment} saat staf tiba di lokasi.'
-              : 'Pembayaran ${widget.totalPayment} melalui ${widget.method.name} berhasil diverifikasi sistem CleanGo.',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: AppColors.slate500,
-            fontFamily: AppTheme.fontFamily,
-            fontSize: 13,
-            height: 1.5,
-          ),
-        ),
-        actionsAlignment: MainAxisAlignment.center,
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            height: 44,
-            child: FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogCtx);
-                Navigator.of(context).pushAndRemoveUntil(
-                  MaterialPageRoute<void>(
-                    builder: (_) => isSameDay
-                        ? const OrderStatusPage(openedAfterPayment: true)
-                        : const OrdersPage(initialTab: OrdersTab.scheduled),
-                  ),
-                  (route) => route.isFirst,
-                );
-              },
-              style: FilledButton.styleFrom(
-                backgroundColor: AppColors.primaryAction,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              child: Text(
-                isSameDay ? 'Lihat Status Pesanan' : 'Lihat Pesanan Terjadwal',
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+  Future<void> _showPaymentInformation(
+    BuildContext context, {
+    bool checkStatus = false,
+  }) async {
+    if (_isSubmitting) return;
+    setState(() => _isSubmitting = true);
+    try {
+      final isSameDay = await _paymentFlowController.createOrder(
+        booking: context.read<BookingController>(),
+        addresses: context.read<AddressController>(),
+        orders: context.read<OrderController>(),
+        method: widget.method,
+        totalPayment: widget.totalPayment,
+        servicePrice: widget.servicePrice,
+        platformFee: widget.platformFee,
+        discountAmount: widget.discountAmount,
+        promoCode: widget.promoCode,
+        checkStatus: checkStatus,
+      );
+      if (!context.mounted) return;
+      if (isSameDay == null) {
+        final payment = _paymentFlowController.payment;
+        if (checkStatus) {
+          AppNotice.show(
+            context,
+            'Pembayaran belum diterima. Cek kembali; jangan bayar ulang.',
+          );
+        }
+        if (!checkStatus && !_isCash && payment?.checkoutUrl != null) {
+          final uri = PaymentFlowController.checkoutUri(payment!.checkoutUrl);
+          if (uri == null) {
+            throw StateError('Tautan pembayaran tidak valid. Hubungi admin.');
+          }
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (qrisContext) => MidtransCheckoutPage(
+                checkoutUri: uri,
+                onCheckStatus: () => completeBookingPayment(
+                  qrisContext,
+                  _paymentFlowController.bookingId!,
                 ),
               ),
             ),
-          ),
-        ],
+          );
+          if (!context.mounted) return;
+          setState(() => _isSubmitting = false);
+          return;
+        }
+        if (context.mounted) setState(() => _isSubmitting = false);
+        return;
+      }
+
+      AppNotice.show(
+        context,
+        _isCash
+            ? 'Pesanan dikonfirmasi. Siapkan pembayaran tunai ${widget.totalPayment}.'
+            : 'Pembayaran berhasil. Pesanan Anda sudah dikonfirmasi.',
+      );
+      _navigateToOrders(context, isSameDay);
+    } catch (error) {
+      if (!context.mounted) return;
+      setState(() => _isSubmitting = false);
+      AppNotice.show(context, switch (error) {
+        StateError() => error.message.toString(),
+        ApiException() => error.message,
+        _ => 'Pesanan belum berhasil diproses. Silakan coba lagi.',
+      }, type: AppNoticeType.error);
+    }
+  }
+
+  void _navigateToOrders(BuildContext context, bool isSameDay) {
+    final bookingId = context.read<OrderController>().usesServerBookings
+        ? _paymentFlowController.bookingId
+        : null;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(
+        builder: (_) => isSameDay
+            ? OrderStatusPage(openedAfterPayment: true, bookingId: bookingId)
+            : const OrdersPage(initialTab: OrdersTab.scheduled),
       ),
+      (route) => route.isFirst,
     );
   }
 }
@@ -260,8 +300,8 @@ class _PaymentHeader extends StatelessWidget {
                   style: TextStyle(
                     color: AppColors.slate900,
                     fontFamily: AppTheme.fontFamily,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
                     height: 1.25,
                     letterSpacing: -0.2,
                   ),
@@ -272,7 +312,7 @@ class _PaymentHeader extends StatelessWidget {
                   style: const TextStyle(
                     color: AppColors.slate500,
                     fontFamily: AppTheme.fontFamily,
-                    fontSize: 13,
+                    fontSize: 14,
                     fontWeight: FontWeight.w500,
                     height: 1.4,
                   ),
@@ -286,104 +326,52 @@ class _PaymentHeader extends StatelessWidget {
   }
 }
 
-class _PaymentCountdownCard extends StatelessWidget {
-  const _PaymentCountdownCard({required this.controller, required this.isCash});
-
-  final PaymentCountdownController controller;
-  final bool isCash;
+class _CashInstructionCard extends StatelessWidget {
+  const _CashInstructionCard();
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (context, _) {
-        final expired = controller.isExpired;
-        return Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: expired
-                  ? const [Color(0xFFFFF1F2), Color(0xFFFFFBFB)]
-                  : const [Color(0xFFE8FAF7), Color(0xFFF7FFFE)],
-            ),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: expired
-                  ? const Color(0xFFFDA4AF)
-                  : AppColors.primaryBorder,
-            ),
-          ),
-          child: Row(
+    return _PaymentSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
               Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: expired ? const Color(0xFFFFE4E6) : Colors.white,
+                width: 38,
+                height: 38,
+                decoration: const BoxDecoration(
+                  color: AppColors.primaryContainer,
                   shape: BoxShape.circle,
                 ),
-                child: Icon(
-                  expired ? Icons.timer_off_outlined : Icons.timer_outlined,
-                  color: expired
-                      ? const Color(0xFFE11D48)
-                      : AppColors.primaryAction,
-                  size: 22,
+                child: const Icon(
+                  Icons.payments_outlined,
+                  color: AppColors.primaryAction,
+                  size: 20,
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      expired
-                          ? 'Waktu pembayaran berakhir'
-                          : isCash
-                          ? 'Konfirmasi pesanan dalam'
-                          : 'Selesaikan pembayaran dalam',
-                      style: TextStyle(
-                        color: expired
-                            ? const Color(0xFFBE123C)
-                            : AppColors.slate600,
-                        fontFamily: AppTheme.fontFamily,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      controller.formattedRemaining,
-                      style: TextStyle(
-                        color: expired
-                            ? const Color(0xFFE11D48)
-                            : AppColors.primary,
-                        fontFamily: AppTheme.fontFamily,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        height: 1.15,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  'Bayar Tunai di Tempat',
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
-              if (!expired)
-                const Text(
-                  'Pesanan ditahan\nselama waktu ini',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    color: AppColors.slate500,
-                    fontFamily: AppTheme.fontFamily,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w500,
-                    height: 1.35,
-                  ),
-                ),
             ],
           ),
-        );
-      },
+          const SizedBox(height: 12),
+          const Text(
+            'Siapkan uang pas saat cleaner tiba di lokasi Anda. Pesanan langsung dikonfirmasi setelah Anda menekan tombol di bawah.',
+            style: TextStyle(
+              color: AppColors.slate600,
+              fontFamily: AppTheme.fontFamily,
+              fontSize: 13,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -397,7 +385,6 @@ class _TotalPaymentCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isCash = method.type == PaymentMethodType.cash;
-    final isQris = method.type == PaymentMethodType.qris;
     return _PaymentSurface(
       child: Column(
         children: [
@@ -406,7 +393,7 @@ class _TotalPaymentCard extends StatelessWidget {
             style: TextStyle(
               color: AppColors.slate500,
               fontFamily: AppTheme.fontFamily,
-              fontSize: 13,
+              fontSize: 14,
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -435,41 +422,22 @@ class _TotalPaymentCard extends StatelessWidget {
                 style: const TextStyle(
                   color: AppColors.slate900,
                   fontFamily: AppTheme.fontFamily,
-                  fontSize: 15,
+                  fontSize: 16,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
-          if (isQris)
-            Container(
-              width: 142,
-              height: 142,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppColors.slate100),
-              ),
-              child: const Icon(
-                Icons.qr_code_2_rounded,
-                color: AppColors.slate900,
-                size: 118,
-              ),
-            ),
-          if (isQris) const SizedBox(height: 12),
           Text(
             isCash
-                ? 'Bayarkan kepada cleaner setelah layanan selesai.'
-                : isQris
-                ? 'Pindai QRIS dengan aplikasi pembayaran atau mobile banking.'
-                : 'Buka aplikasi ${method.name} dan selesaikan pembayaran.',
+                ? 'Bayar kepada petugas setelah layanan selesai.'
+                : 'Lanjutkan pembayaran untuk melihat kode QRIS.',
             textAlign: TextAlign.center,
             style: const TextStyle(
               color: AppColors.slate500,
               fontFamily: AppTheme.fontFamily,
-              fontSize: 13,
+              fontSize: 14,
               height: 1.45,
             ),
           ),
@@ -498,22 +466,14 @@ class _PaymentOrderCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Detail Pesanan',
-            style: TextStyle(
-              color: AppColors.slate900,
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 14),
+          Text('Detail Pesanan', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 12),
           _PaymentDetailRow(label: 'Layanan', value: serviceName),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           _PaymentDetailRow(label: 'Jadwal', value: schedule),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           _PaymentDetailRow(label: 'Alamat', value: address),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           _PaymentDetailRow(label: 'Catatan', value: note),
         ],
       ),
@@ -529,34 +489,19 @@ class _PaymentDetailRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          width: 72,
-          child: Text(
-            label,
-            style: const TextStyle(
-              color: AppColors.slate500,
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              height: 1.5,
-            ),
-          ),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: AppColors.slate500),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(
-              color: AppColors.slate900,
-              fontFamily: AppTheme.fontFamily,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              height: 1.5,
-            ),
-          ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: AppColors.slate900),
         ),
       ],
     );
@@ -572,18 +517,11 @@ class _PaymentSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.slate100),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x080F172A),
-            blurRadius: 16,
-            offset: Offset(0, 4),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.slate200),
       ),
       child: child,
     );
@@ -620,7 +558,6 @@ class _PaymentActionBar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 14),
               child: SizedBox(
                 width: double.infinity,
-                height: 52,
                 child: FilledButton(
                   onPressed: onPressed,
                   style: FilledButton.styleFrom(
@@ -634,7 +571,7 @@ class _PaymentActionBar extends StatelessWidget {
                     label,
                     style: const TextStyle(
                       fontFamily: AppTheme.fontFamily,
-                      fontSize: 15,
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

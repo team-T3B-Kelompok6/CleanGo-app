@@ -15,6 +15,14 @@ class ServiceRepository {
   final AppDatabase _database;
   final ServiceRemoteDataSource? remote;
 
+  static const Set<String> _legacySeedIds = {
+    'deep-cleaning',
+    'ac-care',
+    'sofa-mattress',
+    'office-cleaning',
+    'daily-cleaning',
+  };
+
   Stream<List<ServiceModel>> watchServices() {
     return _database.watchServiceCache().map(_decodeRows);
   }
@@ -52,13 +60,15 @@ class ServiceRepository {
   }
 
   List<ServiceModel> _decodeRows(List<ServiceCacheRow> rows) {
-    return rows
+    final services = rows
         .map(
           (row) => _fromJson(
             Map<String, Object?>.from(jsonDecode(row.payload) as Map),
           ),
         )
         .toList(growable: false);
+    if (remote == null) return services;
+    return services.where((service) => !_legacySeedIds.contains(service.id)).toList(growable: false);
   }
 
   Map<String, Object?> _toJson(ServiceModel service) => {
@@ -66,6 +76,7 @@ class ServiceRepository {
     'title': service.title,
     'description': service.description,
     'duration': service.duration,
+    'durationMinutes': service.durationMinutes,
     'price': service.price,
     'category': service.category,
     'imagePath': service.imagePath,
@@ -73,6 +84,7 @@ class ServiceRepository {
     'badge': service.badge,
     'rating': service.rating,
     'popularity': service.popularity,
+    'reviewCount': service.reviewCount,
     'releaseOrder': service.releaseOrder,
     'detail': service.detail == null ? null : _detailToJson(service.detail!),
   };
@@ -91,6 +103,7 @@ class ServiceRepository {
             'comment': review.comment,
             'rating': review.rating,
             'date': review.date,
+            'avatarUrl': review.avatarUrl,
             'imagePaths': review.imagePaths,
           },
         )
@@ -104,6 +117,7 @@ class ServiceRepository {
       title: json['title']! as String,
       description: json['description']! as String,
       duration: json['duration']! as String,
+      durationMinutes: json['durationMinutes'] as int?,
       price: json['price']! as String,
       category: json['category']! as String,
       imagePath: json['imagePath'] as String?,
@@ -111,6 +125,7 @@ class ServiceRepository {
       badge: json['badge'] as String?,
       rating: json['rating'] as String?,
       popularity: json['popularity']! as int,
+      reviewCount: (json['reviewCount'] as int?) ?? 0,
       releaseOrder: json['releaseOrder']! as int,
       detail: detailJson == null
           ? null
@@ -134,6 +149,7 @@ class ServiceRepository {
               comment: review['comment']! as String,
               rating: review['rating']! as int,
               date: review['date']! as String,
+              avatarUrl: review['avatarUrl'] as String?,
               imagePaths: (review['imagePaths']! as List).cast<String>(),
             );
           })

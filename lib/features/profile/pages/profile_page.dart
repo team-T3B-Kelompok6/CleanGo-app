@@ -1,21 +1,29 @@
 import 'package:flutter/material.dart';
+
+import '../../../shared/widgets/app_update_button.dart';
+
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_routes.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/refresh_scroll_physics.dart';
+import '../../../shared/widgets/anchored_refresh_indicator.dart';
+import '../../../shared/widgets/app_notice.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../../shared/widgets/chatbot_button.dart';
+import '../../../shared/widgets/user_avatar.dart';
 import '../../address/controllers/address_controller.dart';
 import '../../address/pages/address_list_page.dart';
 import '../../auth/controllers/auth_session_controller.dart';
+import '../../booking/controllers/booking_controller.dart';
 import '../../chatbot/pages/chatbot_page.dart';
 import '../../support/pages/help_center_page.dart';
 import '../controllers/profile_controller.dart';
 import 'change_password_page.dart';
 import 'personal_data_page.dart';
 
-class ProfilePage extends StatelessWidget {
+class ProfilePage extends StatefulWidget {
   const ProfilePage({
     this.onPersonalDataTap,
     this.onSavedAddressesTap,
@@ -32,6 +40,21 @@ class ProfilePage extends StatelessWidget {
   final VoidCallback? onChangePasswordTap;
   final VoidCallback? onEditProfileTap;
   final VoidCallback? onLogout;
+
+  @override
+  State<ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<ProfilePage> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<ProfileController>().loadFromApi();
+      context.read<AddressController>().loadFromApi();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,103 +84,119 @@ class ProfilePage extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: 480),
                 child: SafeArea(
                   bottom: false,
-                  child: ListView(
-                    padding: EdgeInsets.fromLTRB(16, 18, 16, bottomSpacing),
-                    children: [
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          'Profil & Pengaturan',
-                          style: TextStyle(
-                            color: AppColors.slate900,
-                            fontFamily: AppTheme.fontFamily,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                            height: 1.3,
+                  child: AnchoredRefreshIndicator(
+                    onRefresh: () {
+                      return Future.wait([
+                        context.read<ProfileController>().loadFromApi(),
+                        context.read<AddressController>().loadFromApi(),
+                      ]);
+                    },
+                    child: ListView(
+                      physics: refreshScrollPhysics,
+                      padding: EdgeInsets.fromLTRB(16, 18, 16, bottomSpacing),
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 4),
+                          child: Text(
+                            'Profil & Pengaturan',
+                            style: TextStyle(
+                              color: AppColors.slate900,
+                              fontFamily: AppTheme.fontFamily,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              height: 1.3,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      const _ProfileIdentityCard(),
-                      const SizedBox(height: 20),
-                      const _SectionLabel(label: 'PENGATURAN AKUN'),
-                      const SizedBox(height: 8),
-                      _ProfileMenuGroup(
-                        children: [
-                          _ProfileMenuTile(
-                            icon: Icons.person_outline_rounded,
-                            title: 'Data Diri',
-                            onTap:
-                                onPersonalDataTap ??
-                                () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => const PersonalDataPage(),
-                                    ),
-                                  );
-                                },
-                          ),
-                          Consumer<AddressController>(
-                            builder: (context, addressController, _) {
-                              final count = addressController.addresses.length;
-                              return _ProfileMenuTile(
-                                icon: Icons.location_on_outlined,
-                                title: 'Alamat Tersimpan',
-                                subtitle: '$count Alamat aktif',
-                                onTap:
-                                    onSavedAddressesTap ??
-                                    () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) => const AddressListPage(
-                                            isSelectionMode: false,
+                        const SizedBox(height: 14),
+                        const _ProfileIdentityCard(),
+                        const SizedBox(height: 20),
+                        const _SectionLabel(label: 'PENGATURAN AKUN'),
+                        const SizedBox(height: 8),
+                        _ProfileMenuGroup(
+                          children: [
+                            _ProfileMenuTile(
+                              icon: Icons.person_outline_rounded,
+                              title: 'Data Diri',
+                              onTap:
+                                  widget.onPersonalDataTap ??
+                                  () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const PersonalDataPage(),
+                                      ),
+                                    );
+                                  },
+                            ),
+                            Consumer<AddressController>(
+                              builder: (context, addressController, _) {
+                                final count =
+                                    addressController.addresses.length;
+                                return _ProfileMenuTile(
+                                  icon: Icons.location_on_outlined,
+                                  title: 'Alamat Tersimpan',
+                                  subtitle: '$count Alamat aktif',
+                                  onTap:
+                                      widget.onSavedAddressesTap ??
+                                      () {
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) =>
+                                                const AddressListPage(
+                                                  isSelectionMode: false,
+                                                ),
                                           ),
-                                        ),
-                                      );
-                                    },
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
-                      const _SectionLabel(label: 'UMUM & DUKUNGAN'),
-                      const SizedBox(height: 8),
-                      _ProfileMenuGroup(
-                        children: [
-                          _ProfileMenuTile(
-                            icon: Icons.help_outline_rounded,
-                            title: 'Bantuan',
-                            subtitle: 'FAQ & Kontak Dukungan',
-                            onTap:
-                                onHelpTap ??
-                                () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => const HelpCenterPage(),
-                                    ),
-                                  );
-                                },
-                          ),
-                          _ProfileMenuTile(
-                            icon: Icons.lock_outline_rounded,
-                            title: 'Ubah Kata Sandi',
-                            onTap:
-                                onChangePasswordTap ??
-                                () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          const ChangePasswordPage(),
-                                    ),
-                                  );
-                                },
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      _LogoutButton(onTap: onLogout ?? () => _logout(context)),
-                    ],
+                                        );
+                                      },
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                        const _SectionLabel(label: 'UMUM & DUKUNGAN'),
+                        const SizedBox(height: 8),
+                        _ProfileMenuGroup(
+                          children: [
+                            _ProfileMenuTile(
+                              icon: Icons.help_outline_rounded,
+                              title: 'Bantuan',
+                              subtitle: 'FAQ & Kontak Dukungan',
+                              onTap:
+                                  widget.onHelpTap ??
+                                  () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => const HelpCenterPage(),
+                                      ),
+                                    );
+                                  },
+                            ),
+                            _ProfileMenuTile(
+                              icon: Icons.lock_outline_rounded,
+                              title: 'Ubah Kata Sandi',
+                              onTap:
+                                  widget.onChangePasswordTap ??
+                                  () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            const ChangePasswordPage(),
+                                      ),
+                                    );
+                                  },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        const AppUpdateButton(),
+                        _LogoutButton(
+                          onTap: widget.onLogout ?? () => _logout(context),
+                        ),
+                        const InstalledAppVersion(),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -183,7 +222,8 @@ class ProfilePage extends StatelessWidget {
 
   void _handleNavigation(BuildContext context, int index) {
     if (index == 0) {
-      Navigator.of(context).popUntil((route) => route.isFirst);
+      Navigator.of(context)
+          .pushNamedAndRemoveUntil(AppRoutes.home, (route) => false);
     } else if (index == 1) {
       Navigator.pushReplacementNamed(context, AppRoutes.services);
     } else if (index == 2) {
@@ -194,8 +234,26 @@ class ProfilePage extends StatelessWidget {
   }
 
   Future<void> _logout(BuildContext context) async {
-    await context.read<AuthSessionController>().signOut();
+    final addresses = context.read<AddressController>();
+    final booking = context.read<BookingController>();
+    final profile = context.read<ProfileController>();
+    try {
+      await context.read<AuthSessionController>().signOut();
+      profile.resetProfile();
+      await addresses.clearLocal();
+      await booking.clearDraft();
+    } catch (_) {
+      if (context.mounted) {
+        AppNotice.show(
+          context,
+          'Belum berhasil keluar dari akun. Silakan coba lagi.',
+          type: AppNoticeType.error,
+        );
+      }
+      return;
+    }
     if (!context.mounted) return;
+    AppNotice.show(context, 'Anda berhasil keluar dari akun.');
     Navigator.pushNamedAndRemoveUntil(
       context,
       AppRoutes.login,
@@ -219,17 +277,11 @@ class _ProfileIdentityCard extends StatelessWidget {
     return _ProfileCard(
       child: Row(
         children: [
-          Container(
-            width: 56,
-            height: 56,
-            padding: const EdgeInsets.all(2),
-            decoration: const BoxDecoration(
-              color: AppColors.primaryBorder,
-              shape: BoxShape.circle,
-            ),
-            child: CircleAvatar(
-              backgroundImage: AssetImage(profile.avatarAsset),
-            ),
+          UserAvatar(
+            source: profile.avatarUrl,
+            size: 56,
+            borderColor: AppColors.primaryBorder,
+            previewLabel: 'foto profil',
           ),
           const SizedBox(width: 14),
           Expanded(

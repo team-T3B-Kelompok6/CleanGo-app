@@ -1,9 +1,26 @@
+import '../../../booking/domain/models/review_photo_model.dart';
+
 enum OrderStatusStage {
   dikonfirmasi,
   ditugaskan,
   dalamPerjalanan,
   sedangDikerjakan,
   selesai,
+}
+
+class RoutePoint {
+  const RoutePoint({required this.latitude, required this.longitude});
+
+  final double latitude;
+  final double longitude;
+
+  static bool isValid(double? lat, double? lng) {
+    if (lat == null || lng == null) return false;
+    if (lat.isNaN || lng.isNaN) return false;
+    if (lat < -90.0 || lat > 90.0) return false;
+    if (lng < -180.0 || lng > 180.0) return false;
+    return true;
+  }
 }
 
 extension OrderStatusStageExtension on OrderStatusStage {
@@ -25,23 +42,14 @@ extension OrderStatusStageExtension on OrderStatusStage {
     OrderStatusStage.selesai => 'PESANAN SELESAI',
   };
 
-  String get arrivalEstimate => switch (this) {
-    OrderStatusStage.dikonfirmasi => 'Tiba ~09:30 WIB',
-    OrderStatusStage.ditugaskan => 'Tiba ~09:20 WIB',
-    OrderStatusStage.dalamPerjalanan => 'Tiba ~09:10 WIB',
-    OrderStatusStage.sedangDikerjakan => 'Estimasi selesai 12:15 WIB',
-    OrderStatusStage.selesai => 'Pengerjaan Selesai 12:15 WIB',
-  };
-
   String get travelDescription => switch (this) {
     OrderStatusStage.dikonfirmasi =>
       'Pesanan diterima & diverifikasi sistem CleanGo.',
     OrderStatusStage.ditugaskan =>
-      'Cleaner Siti Rahmawati ditugaskan dan bersiap berangkat.',
+      'Cleaner telah ditugaskan dan bersiap berangkat.',
     OrderStatusStage.dalamPerjalanan =>
-      'Estimasi waktu perjalanan sekitar 15 menit.',
-    OrderStatusStage.sedangDikerjakan =>
-      'Pembersihan Deep Cleaning sedang berlangsung.',
+      'Posisi cleaner diperbarui selama perjalanan.',
+    OrderStatusStage.sedangDikerjakan => 'Layanan sedang berlangsung.',
     OrderStatusStage.selesai =>
       'Pembersihan telah selesai dikerjakan dengan hasil optimal.',
   };
@@ -61,31 +69,16 @@ extension OrderStatusStageExtension on OrderStatusStage {
     }
   }
 
-  String get timeLabel {
-    switch (this) {
-      case OrderStatusStage.dikonfirmasi:
-        return '08:45 WIB';
-      case OrderStatusStage.ditugaskan:
-        return '08:52 WIB';
-      case OrderStatusStage.dalamPerjalanan:
-        return 'Sekarang';
-      case OrderStatusStage.sedangDikerjakan:
-        return 'Estimasi 09:15';
-      case OrderStatusStage.selesai:
-        return 'Estimasi 12:15';
-    }
-  }
-
   String get description {
     switch (this) {
       case OrderStatusStage.dikonfirmasi:
         return 'Pesanan diterima & diverifikasi sistem CleanGo.';
       case OrderStatusStage.ditugaskan:
-        return 'Cleaner ditugaskan oleh Admin dan berangkat dari operasional CleanGo.';
+        return 'Cleaner ditugaskan oleh Admin dan bersiap berangkat.';
       case OrderStatusStage.dalamPerjalanan:
         return 'Cleaner sedang berkendara menuju alamat Anda.';
       case OrderStatusStage.sedangDikerjakan:
-        return 'Pembersihan Deep Cleaning dimulai setelah verifikasi alamat.';
+        return 'Layanan dimulai setelah verifikasi alamat.';
       case OrderStatusStage.selesai:
         return 'Pengecekan kualitas kerja dan konfirmasi selesai.';
     }
@@ -103,26 +96,46 @@ class ScheduledOrderModel {
     required this.orderNumber,
     required this.price,
     required this.paymentStatus,
-    this.stage = OrderStatusStage.dalamPerjalanan,
-    this.cleanerName = 'Siti Rahmawati',
-    this.cleanerRating = 4.9,
-    this.cleanerCompletedTasks = '340+ tugas selesai',
-    this.cleanerAvatarPath = 'assets/images/cleaner_siti.jpeg',
-    this.cleanerPhone = '+62 812-3456-7890',
-    this.destinationAddress = 'Blk. N No.521, Mojolangu, Malang',
-    this.destinationSubAddress = 'Jl. Bendungan Sigura-gura, Lowokwaru',
-    this.originLocation = 'Malang City Point',
-    this.distanceKm = '2.4 km lagi',
-    this.estimatedMinutes = '±15 menit',
-    this.estimatedArrivalTime = '09:10 WIB',
+    this.paymentState,
+    this.stage = OrderStatusStage.dikonfirmasi,
+    this.cleanerName = '',
+    this.cleanerCompletedBookings,
+    this.cleanerCompletedTasks = '',
+    this.cleanerAvatarPath = '',
+    this.cleanerPhotoUrl = '',
+    this.cleanerPhone = '',
+    this.destinationAddress = '',
+    this.destinationSubAddress = '',
+    this.originLocation = '',
+    this.distanceKm = 'Menunggu keberangkatan',
+    this.estimatedMinutes = 'Belum tersedia',
+    this.estimatedArrivalTime = 'Belum tersedia',
+    this.cleanerLatitude = -7.95565,
+    this.cleanerLongitude = 112.61785,
+    this.destinationLatitude = -7.93980,
+    this.destinationLongitude = 112.62650,
+    this.hasDestinationCoordinates = true,
+    this.backendBookingId,
+    this.holdUntil,
+    this.canCancel = false,
+    this.canReschedule = false,
+    this.hasCleanerCoordinates = true,
+    this.etaSource = 'Lokasi cleaner belum dibagikan',
+    this.etaUpdatedAt,
+    this.locationUpdatedAt,
+    this.routePoints = const [],
     this.scheduledAt,
     this.note = '',
     this.paymentMethod = 'QRIS',
     this.servicePrice = 300000,
     this.platformFee = 5000,
     this.discountAmount = 0,
-    this.customerName = 'Krisna Pratama',
+    this.customerName = '',
     this.customerPhone = '(+62) 81223728077',
+    this.serviceDurationMinutes,
+    this.workStartedAt,
+    this.travelDepartedAt,
+    this.travelArrivedAt,
   });
 
   final String status;
@@ -134,11 +147,13 @@ class ScheduledOrderModel {
   final String orderNumber;
   final String price;
   final String paymentStatus;
+  final String? paymentState;
   final OrderStatusStage stage;
   final String cleanerName;
-  final double cleanerRating;
+  final int? cleanerCompletedBookings;
   final String cleanerCompletedTasks;
   final String cleanerAvatarPath;
+  final String? cleanerPhotoUrl;
   final String cleanerPhone;
   final String destinationAddress;
   final String destinationSubAddress;
@@ -146,6 +161,33 @@ class ScheduledOrderModel {
   final String distanceKm;
   final String estimatedMinutes;
   final String estimatedArrivalTime;
+  final double cleanerLatitude;
+  final double cleanerLongitude;
+  final double destinationLatitude;
+  final double destinationLongitude;
+  final bool hasDestinationCoordinates;
+  final String? backendBookingId;
+  final DateTime? holdUntil;
+  final bool canCancel;
+  final bool canReschedule;
+  final bool hasCleanerCoordinates;
+  final String etaSource;
+  final DateTime? etaUpdatedAt;
+  final DateTime? locationUpdatedAt;
+
+  bool hasFreshCleanerLocation(DateTime now) {
+    if (!hasCleanerCoordinates ||
+        !RoutePoint.isValid(cleanerLatitude, cleanerLongitude)) {
+      return false;
+    }
+    if (backendBookingId == null) return true;
+    final timestamp = locationUpdatedAt;
+    if (timestamp == null) return false;
+    final age = now.difference(timestamp);
+    return !age.isNegative && age < const Duration(minutes: 5);
+  }
+
+  final List<RoutePoint> routePoints;
   final DateTime? scheduledAt;
   final String note;
   final String paymentMethod;
@@ -154,6 +196,13 @@ class ScheduledOrderModel {
   final int discountAmount;
   final String customerName;
   final String customerPhone;
+  final int? serviceDurationMinutes;
+  final DateTime? workStartedAt;
+
+  /// Timestamp berangkat/tiba perjalanan cleaner dari respons tracking.
+  /// Null berarti backend belum mencatat fase tersebut.
+  final DateTime? travelDepartedAt;
+  final DateTime? travelArrivedAt;
 
   ScheduledOrderModel copyWith({
     String? status,
@@ -165,11 +214,13 @@ class ScheduledOrderModel {
     String? orderNumber,
     String? price,
     String? paymentStatus,
+    String? paymentState,
     OrderStatusStage? stage,
     String? cleanerName,
-    double? cleanerRating,
+    int? cleanerCompletedBookings,
     String? cleanerCompletedTasks,
     String? cleanerAvatarPath,
+    String? cleanerPhotoUrl,
     String? cleanerPhone,
     String? destinationAddress,
     String? destinationSubAddress,
@@ -177,6 +228,22 @@ class ScheduledOrderModel {
     String? distanceKm,
     String? estimatedMinutes,
     String? estimatedArrivalTime,
+    double? cleanerLatitude,
+    double? cleanerLongitude,
+    double? destinationLatitude,
+    double? destinationLongitude,
+    bool? hasDestinationCoordinates,
+    String? backendBookingId,
+    DateTime? holdUntil,
+    bool? canCancel,
+    bool? canReschedule,
+    bool? hasCleanerCoordinates,
+    String? etaSource,
+    DateTime? etaUpdatedAt,
+    DateTime? locationUpdatedAt,
+    bool clearLocationUpdatedAt = false,
+    List<RoutePoint>? routePoints,
+    bool clearEtaUpdatedAt = false,
     DateTime? scheduledAt,
     String? note,
     String? paymentMethod,
@@ -185,8 +252,17 @@ class ScheduledOrderModel {
     int? discountAmount,
     String? customerName,
     String? customerPhone,
+    int? serviceDurationMinutes,
+    DateTime? workStartedAt,
+    DateTime? travelDepartedAt,
+    DateTime? travelArrivedAt,
   }) {
     return ScheduledOrderModel(
+      serviceDurationMinutes:
+          serviceDurationMinutes ?? this.serviceDurationMinutes,
+      workStartedAt: workStartedAt ?? this.workStartedAt,
+      travelDepartedAt: travelDepartedAt ?? this.travelDepartedAt,
+      travelArrivedAt: travelArrivedAt ?? this.travelArrivedAt,
       status: status ?? this.status,
       arrivalEstimate: arrivalEstimate ?? this.arrivalEstimate,
       travelDescription: travelDescription ?? this.travelDescription,
@@ -196,12 +272,15 @@ class ScheduledOrderModel {
       orderNumber: orderNumber ?? this.orderNumber,
       price: price ?? this.price,
       paymentStatus: paymentStatus ?? this.paymentStatus,
+      paymentState: paymentState ?? this.paymentState,
       stage: stage ?? this.stage,
       cleanerName: cleanerName ?? this.cleanerName,
-      cleanerRating: cleanerRating ?? this.cleanerRating,
+      cleanerCompletedBookings:
+          cleanerCompletedBookings ?? this.cleanerCompletedBookings,
       cleanerCompletedTasks:
           cleanerCompletedTasks ?? this.cleanerCompletedTasks,
       cleanerAvatarPath: cleanerAvatarPath ?? this.cleanerAvatarPath,
+      cleanerPhotoUrl: cleanerPhotoUrl ?? this.cleanerPhotoUrl,
       cleanerPhone: cleanerPhone ?? this.cleanerPhone,
       destinationAddress: destinationAddress ?? this.destinationAddress,
       destinationSubAddress:
@@ -210,6 +289,26 @@ class ScheduledOrderModel {
       distanceKm: distanceKm ?? this.distanceKm,
       estimatedMinutes: estimatedMinutes ?? this.estimatedMinutes,
       estimatedArrivalTime: estimatedArrivalTime ?? this.estimatedArrivalTime,
+      cleanerLatitude: cleanerLatitude ?? this.cleanerLatitude,
+      cleanerLongitude: cleanerLongitude ?? this.cleanerLongitude,
+      destinationLatitude: destinationLatitude ?? this.destinationLatitude,
+      destinationLongitude: destinationLongitude ?? this.destinationLongitude,
+      hasDestinationCoordinates:
+          hasDestinationCoordinates ?? this.hasDestinationCoordinates,
+      backendBookingId: backendBookingId ?? this.backendBookingId,
+      holdUntil: holdUntil ?? this.holdUntil,
+      canCancel: canCancel ?? this.canCancel,
+      canReschedule: canReschedule ?? this.canReschedule,
+      hasCleanerCoordinates:
+          hasCleanerCoordinates ?? this.hasCleanerCoordinates,
+      etaSource: etaSource ?? this.etaSource,
+      locationUpdatedAt: clearLocationUpdatedAt
+          ? null
+          : locationUpdatedAt ?? this.locationUpdatedAt,
+      etaUpdatedAt: clearEtaUpdatedAt
+          ? null
+          : etaUpdatedAt ?? this.etaUpdatedAt,
+      routePoints: routePoints ?? this.routePoints,
       scheduledAt: scheduledAt ?? this.scheduledAt,
       note: note ?? this.note,
       paymentMethod: paymentMethod ?? this.paymentMethod,
@@ -228,7 +327,7 @@ class OrderReviewModel {
     required this.rating,
     required this.satisfactionTags,
     required this.comment,
-    this.photoPaths = const [],
+    this.photos = const [],
     required this.createdAt,
   });
 
@@ -236,8 +335,13 @@ class OrderReviewModel {
   final int rating;
   final List<String> satisfactionTags;
   final String comment;
-  final List<String> photoPaths;
+  final List<ReviewPhotoModel> photos;
   final DateTime createdAt;
+
+  List<String> get photoPaths => photos
+      .map((photo) => photo.url ?? '')
+      .where((url) => url.isNotEmpty)
+      .toList(growable: false);
 }
 
 class OrderHistoryModel {
@@ -250,9 +354,12 @@ class OrderHistoryModel {
     required this.customerName,
     required this.price,
     required this.canReview,
+    this.hasReview = false,
+    this.backendBookingId,
+    this.paymentStatus,
     this.rating,
-    this.cleanerName = 'Siti Rahmawati',
-    this.cleanerAvatarPath = 'assets/images/cleaner_siti.jpeg',
+    this.cleanerName = '',
+    this.cleanerAvatarPath = '',
     this.review,
     this.address = '',
     this.note = '',
@@ -270,7 +377,16 @@ class OrderHistoryModel {
   final String customerName;
   final String price;
   final bool canReview;
+  final bool hasReview;
+  final String? backendBookingId;
   final double? rating;
+  final String? paymentStatus;
+  bool get isCancelled =>
+      ['BATAL', 'DIBATALKAN', 'CANCELLED'].contains(status.toUpperCase());
+  bool get needsRefundContact =>
+      backendBookingId != null &&
+      paymentMethod.toLowerCase() == 'qris' &&
+      paymentStatus == 'paid';
   final String cleanerName;
   final String cleanerAvatarPath;
   final OrderReviewModel? review;
@@ -290,6 +406,9 @@ class OrderHistoryModel {
     String? customerName,
     String? price,
     bool? canReview,
+    bool? hasReview,
+    String? backendBookingId,
+    String? paymentStatus,
     double? rating,
     String? cleanerName,
     String? cleanerAvatarPath,
@@ -310,6 +429,9 @@ class OrderHistoryModel {
       customerName: customerName ?? this.customerName,
       price: price ?? this.price,
       canReview: canReview ?? this.canReview,
+      hasReview: hasReview ?? this.hasReview,
+      backendBookingId: backendBookingId ?? this.backendBookingId,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
       rating: rating ?? this.rating,
       cleanerName: cleanerName ?? this.cleanerName,
       cleanerAvatarPath: cleanerAvatarPath ?? this.cleanerAvatarPath,

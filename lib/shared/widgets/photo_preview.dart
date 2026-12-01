@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 import 'remote_or_asset_image.dart';
@@ -8,16 +10,26 @@ class PhotoPreview extends StatelessWidget {
     required this.source,
     required this.label,
     required this.child,
-  });
+  }) : _bytes = null;
+
+  const PhotoPreview.memory({
+    super.key,
+    required Uint8List bytes,
+    required this.label,
+    required this.child,
+  }) : source = null,
+       _bytes = bytes;
 
   final String? source;
+  final Uint8List? _bytes;
   final String label;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final photo = source?.trim() ?? '';
-    if (photo.isEmpty) return child;
+    final bytes = _bytes;
+    if (photo.isEmpty && (bytes == null || bytes.isEmpty)) return child;
 
     return Semantics(
       button: true,
@@ -47,10 +59,21 @@ class PhotoPreview extends StatelessWidget {
                         image: true,
                         label: label,
                         child: SizedBox.expand(
-                          child: RemoteOrAssetImage(
-                            source: photo,
-                            fit: BoxFit.contain,
-                          ),
+                          child: bytes == null
+                              ? RemoteOrAssetImage(
+                                  source: photo,
+                                  fit: BoxFit.contain,
+                                )
+                              : Image.memory(
+                                  bytes,
+                                  fit: BoxFit.contain,
+                                  errorBuilder: (_, _, _) => const Center(
+                                    child: Text(
+                                      'Pratinjau foto tidak dapat ditampilkan.',
+                                      style: TextStyle(color: Colors.white),
+                                    ),
+                                  ),
+                                ),
                         ),
                       ),
                     ),

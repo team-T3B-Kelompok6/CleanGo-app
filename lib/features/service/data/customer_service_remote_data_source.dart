@@ -115,7 +115,6 @@ class CustomerServiceDetailApi {
 
   Future<ServiceModel?> fetchDetail(String serviceId) async {
     final token = await _tokens?.readAccessToken();
-    if (token == null || token.isEmpty) return null;
     final res = await _client.get(
       '${ApiConfig.customerServices}/$serviceId',
       token: token,

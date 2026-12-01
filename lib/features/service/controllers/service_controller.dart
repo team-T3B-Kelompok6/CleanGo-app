@@ -23,7 +23,9 @@ class ServiceController extends ChangeNotifier {
        _selectedFilter = filters.contains(initialFilter)
            ? initialFilter!
            : filters.first {
-    _subscription = repository?.watchServices().listen(_applyServices);
+    _subscription = repository?.watchServices().listen((services) {
+      if (services.isNotEmpty) _applyServices(services);
+    });
     if (repository != null) {
       unawaited(repository.refresh().catchError((_) => false));
     }
@@ -93,9 +95,9 @@ class ServiceController extends ChangeNotifier {
       if (!await repo.refresh()) return false;
       final services = await repo.readServices();
       _loadedDetails.clear();
-      _allServices = List<ServiceModel>.from(services);
-      _selectedService = findServiceById(_selectedService?.id);
-      notifyListeners();
+      _applyServices(services);
+      final selectedId = _selectedService?.id;
+      if (selectedId != null) await loadServiceDetail(selectedId);
       return true;
     } catch (_) {
       // offline: keep the cached catalogue
@@ -181,7 +183,10 @@ class ServiceController extends ChangeNotifier {
     _loadedDetails.add(serviceId);
     try {
       final detailed = await api.fetchDetail(serviceId);
-      if (detailed == null || detailed.detail == null) return;
+      if (detailed == null || detailed.detail == null) {
+        _loadedDetails.remove(serviceId);
+        return;
+      }
       _allServices = _allServices
           .map((service) => service.id == detailed.id ? detailed : service)
           .toList(growable: false);
@@ -193,10 +198,15 @@ class ServiceController extends ChangeNotifier {
   }
 
   void _applyServices(List<ServiceModel> services) {
-    if (services.isEmpty) return;
-    final selectedId = _selectedService?.id;
+    final previous = _selectedService;
     _allServices = List<ServiceModel>.from(services);
-    _selectedService = findServiceById(selectedId);
+    final updated = findServiceById(previous?.id);
+    // The catalogue response omits inclusions. Keep the current detail visible
+    // until the separate detail request succeeds.
+    _selectedService =
+        updated != null && updated.detail == null && previous?.detail != null
+        ? previous
+        : updated;
     notifyListeners();
   }
 

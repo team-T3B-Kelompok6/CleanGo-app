@@ -8,6 +8,7 @@ import '../data/chat_image_cache.dart';
 
 import '../../../core/network/api_exception.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/photo_preview.dart';
 import '../data/chatbot_repository.dart';
 import '../models/image_analysis.dart';
 
@@ -345,7 +346,14 @@ class _ChatImagePageState extends State<ChatImagePage> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
-                    _photoPreview(bytes, 'Foto yang dianalisis oleh Boo'),
+                    PhotoPreview.memory(
+                      bytes: bytes,
+                      label: 'foto yang dianalisis',
+                      child: _photoPreview(
+                        bytes,
+                        'Foto yang dianalisis oleh Boo',
+                      ),
+                    ),
                   ],
                 ],
                 const SizedBox(height: 16),

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import 'core/constants/app_routes.dart';
 import 'shared/widgets/app_notice.dart';
+import 'shared/widgets/customer_tabs.dart';
 import 'core/notifications/push_notifications.dart';
 import 'core/notifications/open_booking_notification.dart';
 import 'core/database/app_database.dart';
@@ -31,25 +32,20 @@ import 'features/home/data/customer_banner_api.dart';
 import 'features/home/data/customer_category_api.dart';
 import 'features/booking/domain/models/booking_draft.dart';
 import 'features/booking/domain/models/cleaning_address.dart';
-import 'features/home/pages/home_page.dart';
 import 'features/message/controllers/message_controller.dart';
 import 'features/message/data/customer_notification_api.dart';
-import 'features/message/pages/messages_page.dart';
 import 'features/onboarding/pages/onboarding_page.dart';
 import 'features/onboarding/pages/splash_page.dart';
 import 'features/order/controllers/order_controller.dart';
 import 'features/order/pages/order_status_page.dart';
-import 'features/order/pages/orders_page.dart';
 import 'features/order/pages/review_rating_page.dart';
 import 'features/profile/controllers/profile_controller.dart';
 import 'features/profile/pages/change_password_page.dart';
 import 'features/profile/pages/personal_data_page.dart';
-import 'features/profile/pages/profile_page.dart';
 import 'features/service/controllers/service_controller.dart';
 import 'features/service/data/customer_service_remote_data_source.dart';
 import 'features/service/data/service_repository.dart';
 import 'features/service/domain/models/service_model.dart';
-import 'features/service/pages/service_list_page.dart';
 import 'features/support/controllers/support_controller.dart';
 import 'features/support/pages/help_center_page.dart';
 
@@ -293,12 +289,12 @@ class _CleanGoAppState extends State<CleanGoApp> {
           AppRoutes.onboarding: (_) => const OnboardingPage(),
           AppRoutes.login: (_) => const LoginPage(),
           AppRoutes.forgotPassword: (_) => const ForgotPasswordPage(),
-          AppRoutes.home: (_) => const HomePage(),
+          AppRoutes.home: (_) => const CustomerTabs(),
           AppRoutes.register: (_) => const RegisterPage(),
-          AppRoutes.services: (_) => const ServiceListPage(),
-          AppRoutes.orders: (_) => const OrdersPage(),
-          AppRoutes.messages: (_) => const MessagesPage(),
-          AppRoutes.profile: (_) => const ProfilePage(),
+          AppRoutes.services: (_) => const CustomerTabs(initialIndex: 1),
+          AppRoutes.orders: (_) => const CustomerTabs(initialIndex: 2),
+          AppRoutes.messages: (_) => const CustomerTabs(initialIndex: 3),
+          AppRoutes.profile: (_) => const CustomerTabs(initialIndex: 4),
           AppRoutes.addressList: (_) => const AddressListPage(),
           AppRoutes.addAddress: (_) => const AddAddressPage(),
           AppRoutes.personalData: (_) => const PersonalDataPage(),

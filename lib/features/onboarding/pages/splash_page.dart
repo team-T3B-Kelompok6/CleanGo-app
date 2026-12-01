@@ -6,7 +6,7 @@ import '../../../core/storage/app_preferences.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../auth/controllers/auth_session_controller.dart';
 import '../../auth/pages/login_page.dart';
-import '../../home/pages/home_page.dart';
+import '../../../shared/widgets/customer_tabs.dart';
 import '../../profile/controllers/profile_controller.dart';
 import 'onboarding_page.dart';
 
@@ -52,13 +52,12 @@ class _SplashPageState extends State<SplashPage>
         destination = const OnboardingPage();
       } else if (hasSession) {
         try {
-          await context
-              .read<ProfileController>()
-              .loadFromApi()
-              .timeout(const Duration(seconds: 8));
+          await context.read<ProfileController>().loadFromApi().timeout(
+            const Duration(seconds: 8),
+          );
         } catch (_) {}
         if (!mounted) return;
-        destination = const HomePage();
+        destination = const CustomerTabs();
       }
     } catch (_) {
       // Never leave the user on a blank splash screen.

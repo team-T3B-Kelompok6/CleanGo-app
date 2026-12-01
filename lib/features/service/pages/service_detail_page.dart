@@ -227,6 +227,9 @@ class _DetailContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final detail = service.detail;
     final rating = detail?.rating ?? service.rating;
+    final reviewCount =
+        detail?.reviewCount ??
+        (service.reviewCount > 0 ? '${service.reviewCount} ulasan' : null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -234,7 +237,7 @@ class _DetailContent extends StatelessWidget {
         _ServiceSummaryCard(
           service: service,
           rating: rating,
-          reviewCount: detail?.reviewCount,
+          reviewCount: reviewCount,
         ),
         const SizedBox(height: 12),
         _DetailCard(
@@ -276,11 +279,11 @@ class _DetailContent extends StatelessWidget {
             ),
           ),
         ],
-        if (detail != null && _hasReviews(detail.reviewCount)) ...[
+        if (reviewCount != null && _hasReviews(reviewCount)) ...[
           const SizedBox(height: 12),
           _ReviewEntry(
-            rating: detail.rating,
-            reviewCount: detail.reviewCount,
+            rating: rating ?? '-',
+            reviewCount: reviewCount,
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(

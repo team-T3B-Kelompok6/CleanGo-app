@@ -114,14 +114,15 @@ class _ServiceListPageState extends State<ServiceListPage> {
                 ),
               ),
             ),
-            Positioned(
-              right: contentSideInset,
-              bottom:
-                  BottomNavigation.contentHeight +
-                  mediaQuery.viewPadding.bottom +
-                  14,
-              child: ChatbotButton(onTap: () => _openChatbot(context)),
-            ),
+            if (CustomerTabScope.maybeOf(context) == null)
+              Positioned(
+                right: contentSideInset,
+                bottom:
+                    BottomNavigation.contentHeight +
+                    mediaQuery.viewPadding.bottom +
+                    14,
+                child: ChatbotButton(onTap: () => _openChatbot(context)),
+              ),
           ],
         ),
         bottomNavigationBar: BottomNavigation(

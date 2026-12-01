@@ -231,14 +231,15 @@ class _OrdersPageState extends State<OrdersPage> {
                 ),
               ),
             ),
-            Positioned(
-              right: contentSideInset,
-              bottom:
-                  BottomNavigation.contentHeight +
-                  mediaQuery.viewPadding.bottom +
-                  12,
-              child: ChatbotButton(onTap: () => _openChatbot(context)),
-            ),
+            if (CustomerTabScope.maybeOf(context) == null)
+              Positioned(
+                right: contentSideInset,
+                bottom:
+                    BottomNavigation.contentHeight +
+                    mediaQuery.viewPadding.bottom +
+                    12,
+                child: ChatbotButton(onTap: () => _openChatbot(context)),
+              ),
           ],
         ),
         bottomNavigationBar: BottomNavigation(
@@ -475,10 +476,9 @@ class _PendingPaymentCardState extends State<_PendingPaymentCard> {
           children: [
             if (widget.booking.canCancel)
               TextButton(
-                onPressed:
-                    widget.onCancel == null || _canceling
-                        ? null
-                        : _handleCancel,
+                onPressed: widget.onCancel == null || _canceling
+                    ? null
+                    : _handleCancel,
                 style: TextButton.styleFrom(
                   foregroundColor: AppColors.notification,
                 ),
@@ -589,14 +589,9 @@ class _ScheduledOrdersView extends StatelessWidget {
                   builder: (_) => PendingPaymentPage(booking: item),
                 ),
               ).then((_) => controller.loadFromApi()),
-              onCancel:
-                  item.canCancel
-                      ? () => _confirmPendingCancellation(
-                          context,
-                          controller,
-                          item,
-                        )
-                      : null,
+              onCancel: item.canCancel
+                  ? () => _confirmPendingCancellation(context, controller, item)
+                  : null,
             );
           }
           final scheduledOrder = orders[index - offset - pending.length];
@@ -670,8 +665,7 @@ class _ScheduledOrdersView extends StatelessWidget {
       context: context,
       builder: (context) => AppDialog(
         title: 'Batalkan pesanan?',
-        message:
-            'Pesanan menunggu pembayaran akan dibatalkan dan dipindahkan ke Riwayat.',
+        message: 'Pesanan menunggu pembayaran akan dibatalkan dan dipindahkan ke Riwayat.',
         confirmLabel: 'Batalkan Pesanan',
         cancelLabel: 'Kembali',
         onConfirm: () => Navigator.pop(context, true),
@@ -1524,11 +1518,9 @@ class _HistoryOrderCard extends StatelessWidget {
         .read<ServiceController>()
         .findServiceForHistory(order.serviceName);
     if (targetService == null) {
-      Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => const ServiceListPage(),
-        ),
-      );
+      Navigator.of(
+        context,
+      ).push(MaterialPageRoute<void>(builder: (_) => const ServiceListPage()));
       return;
     }
     Navigator.of(context).push(

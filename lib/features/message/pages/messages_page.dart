@@ -148,14 +148,15 @@ class _MessagesPageState extends State<MessagesPage> {
                     ),
                   ),
                 ),
-                Positioned(
-                  right: contentSideInset,
-                  bottom:
-                      BottomNavigation.contentHeight +
-                      mediaQuery.viewPadding.bottom +
-                      12,
-                  child: ChatbotButton(onTap: () => _openChatbot(context)),
-                ),
+                if (CustomerTabScope.maybeOf(context) == null)
+                  Positioned(
+                    right: contentSideInset,
+                    bottom:
+                        BottomNavigation.contentHeight +
+                        mediaQuery.viewPadding.bottom +
+                        12,
+                    child: ChatbotButton(onTap: () => _openChatbot(context)),
+                  ),
               ],
             ),
             bottomNavigationBar: BottomNavigation(

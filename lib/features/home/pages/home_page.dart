@@ -175,14 +175,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            Positioned(
-              right: contentSideInset,
-              bottom:
-                  BottomNavigation.contentHeight +
-                  mediaQuery.viewPadding.bottom +
-                  12,
-              child: ChatbotButton(onTap: () => _openChatbot(context)),
-            ),
+            if (CustomerTabScope.maybeOf(context) == null)
+              Positioned(
+                right: contentSideInset,
+                bottom:
+                    BottomNavigation.contentHeight +
+                    mediaQuery.viewPadding.bottom +
+                    12,
+                child: ChatbotButton(onTap: () => _openChatbot(context)),
+              ),
           ],
         ),
         bottomNavigationBar: BottomNavigation(
@@ -206,7 +207,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   void _openServices(BuildContext context, {String? category}) {
     context.read<ServiceController>().openCategory(category);
-    Navigator.pushNamed(context, AppRoutes.services);
+    CustomerTabScope.open(context, 1, AppRoutes.services);
   }
 
   void _openChatbot(BuildContext context) {
@@ -418,7 +419,8 @@ class _HomeHeaderState extends State<_HomeHeader> {
             button: true,
             label: 'Notifikasi',
             child: InkWell(
-              onTap: () => Navigator.pushNamed(context, AppRoutes.messages),
+              onTap: () =>
+                  CustomerTabScope.open(context, 3, AppRoutes.messages),
               customBorder: const CircleBorder(),
               child: SizedBox(
                 width: 44,

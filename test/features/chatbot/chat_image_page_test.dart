@@ -184,6 +184,20 @@ void main() {
     expect((preview.image as MemoryImage).bytes, same(bytes));
     expect(bytes.any((byte) => byte != 0), isTrue);
     expect(find.text('Kirim dan analisis'), findsNothing);
+    await tester.ensureVisible(resultPhoto);
+    await tester.pumpAndSettle();
+    await tester.tap(resultPhoto);
+    await tester.pumpAndSettle();
+    final zoom = find.byType(InteractiveViewer);
+    expect(zoom, findsOneWidget);
+    expect(tester.widget<InteractiveViewer>(zoom).maxScale, 4);
+    final enlarged = tester.widget<Image>(
+      find.descendant(of: zoom, matching: find.byType(Image)),
+    );
+    expect((enlarged.image as MemoryImage).bytes, same(bytes));
+    await tester.tap(find.byTooltip('Tutup pratinjau'));
+    await tester.pumpAndSettle();
+    expect(zoom, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(bytes.every((byte) => byte == 0), isTrue);
     expect(tester.takeException(), isNull);

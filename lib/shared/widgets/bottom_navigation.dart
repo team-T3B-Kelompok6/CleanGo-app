@@ -5,6 +5,32 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/theme/app_theme.dart';
 
+class CustomerTabScope extends InheritedWidget {
+  const CustomerTabScope({
+    required this.onSelect,
+    required super.child,
+    super.key,
+  });
+
+  final ValueChanged<int> onSelect;
+
+  static CustomerTabScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<CustomerTabScope>();
+
+  static void open(BuildContext context, int index, String route) {
+    final scope = context.getInheritedWidgetOfExactType<CustomerTabScope>();
+    if (scope != null) {
+      scope.onSelect(index);
+    } else {
+      Navigator.pushNamed(context, route);
+    }
+  }
+
+  @override
+  bool updateShouldNotify(CustomerTabScope oldWidget) =>
+      onSelect != oldWidget.onSelect;
+}
+
 class BottomNavigation extends StatelessWidget {
   const BottomNavigation({
     required this.currentIndex,
@@ -53,6 +79,13 @@ class BottomNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (CustomerTabScope.maybeOf(context) != null) {
+      return const SizedBox.shrink();
+    }
+    final dotAlignment = AlignmentDirectional(
+      (2 * currentIndex + 1) / _destinations.length - 1,
+      1,
+    );
     return ClipRect(
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
@@ -74,23 +107,51 @@ class BottomNavigation extends StatelessWidget {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 480),
-                  child: Row(
-                    children: List.generate(_destinations.length, (index) {
-                      final destination = _destinations[index];
-                      final active = currentIndex == index;
-                      return _BottomNavigationItem(
-                        iconPath: active
-                            ? destination.activeIconPath
-                            : destination.inactiveIconPath,
-                        label: destination.label,
-                        active: active,
-                        iconExtent: 22,
-                        inactiveColor: inactiveColor,
-                        showBadge: showOrderBadge && index == 2,
-                        showActiveIndicator: showActiveIndicator,
-                        onTap: () => onDestinationSelected?.call(index),
-                      );
-                    }),
+                  child: Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      Row(
+                        children: List.generate(_destinations.length, (index) {
+                          final destination = _destinations[index];
+                          final active = currentIndex == index;
+                          return _BottomNavigationItem(
+                            iconPath: active
+                                ? destination.activeIconPath
+                                : destination.inactiveIconPath,
+                            label: destination.label,
+                            active: active,
+                            iconExtent: 22,
+                            inactiveColor: inactiveColor,
+                            showBadge: showOrderBadge && index == 2,
+                            reserveIndicatorSpace: showActiveIndicator,
+                            onTap: () => onDestinationSelected?.call(index),
+                          );
+                        }),
+                      ),
+                      if (showActiveIndicator)
+                        Positioned.fill(
+                          bottom: 8,
+                          child: IgnorePointer(
+                            child: AnimatedAlign(
+                              alignment: dotAlignment,
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 260),
+                              curve: Curves.easeInOutCubic,
+                              child: const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: AppColors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: SizedBox.square(
+                                  key: ValueKey('active-tab-indicator'),
+                                  dimension: 3.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -110,7 +171,7 @@ class _BottomNavigationItem extends StatelessWidget {
     required this.iconExtent,
     required this.inactiveColor,
     required this.showBadge,
-    required this.showActiveIndicator,
+    required this.reserveIndicatorSpace,
     required this.onTap,
   });
 
@@ -120,7 +181,7 @@ class _BottomNavigationItem extends StatelessWidget {
   final double iconExtent;
   final Color inactiveColor;
   final bool showBadge;
-  final bool showActiveIndicator;
+  final bool reserveIndicatorSpace;
   final VoidCallback onTap;
 
   @override
@@ -186,16 +247,7 @@ class _BottomNavigationItem extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (showActiveIndicator) ...[
-                  const SizedBox(height: 2),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: active ? AppColors.primary : Colors.transparent,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const SizedBox.square(dimension: 3.5),
-                  ),
-                ],
+                if (reserveIndicatorSpace) const SizedBox(height: 5.5),
               ],
             ),
           ),

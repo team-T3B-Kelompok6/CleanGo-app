@@ -1,3 +1,4 @@
+import 'package:cleango_app/features/service/data/service_repository.dart';
 import 'package:cleango_app/features/service/controllers/service_controller.dart';
 import 'package:cleango_app/features/service/data/customer_service_remote_data_source.dart';
 import 'package:cleango_app/features/service/domain/models/service_model.dart';
@@ -24,6 +25,22 @@ class _FakeDetailApi extends CustomerServiceDetailApi {
     if (fail) throw StateError('jaringan mati');
     return result;
   }
+}
+
+class _CatalogueRepository implements ServiceRepository {
+  @override
+  ServiceRemoteDataSource? get remote => null;
+  @override
+  Stream<List<ServiceModel>> watchServices() => const Stream.empty();
+
+  @override
+  Future<List<ServiceModel>> readServices() async => const [_plain];
+
+  @override
+  Future<void> seedDefaultsIfEmpty(List<ServiceModel> services) async {}
+
+  @override
+  Future<bool> refresh() async => true;
 }
 
 const _plain = ServiceModel(
@@ -158,6 +175,32 @@ void main() {
     expect(find.byType(InteractiveViewer), findsNothing);
   });
 
+  testWidgets('ulasan tersedia ketika refresh hanya membawa data katalog', (
+    tester,
+  ) async {
+    final service = CustomerServiceRemoteDataSource.toServiceModel({
+      'id': 2,
+      'name': 'Kost Room Cleaning',
+      'categoryName': 'Kamar & Kos',
+      'rating': 5,
+      'reviewCount': 3,
+    });
+    expect(service.detail, isNull);
+    final controller = ServiceController(initialServices: [service])
+      ..selectService(service);
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: controller,
+        child: const MaterialApp(home: ServiceDetailPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ulasan Pengguna'), findsOneWidget);
+    expect(find.textContaining('3 ulasan'), findsWidgets);
+  });
+
   group('ServiceController.loadServiceDetail', () {
     test('enriches the selected service with backend inclusions', () async {
       final api = _FakeDetailApi(result: _detailed);
@@ -176,6 +219,29 @@ void main() {
       expect(controller.findServiceById('7')?.detail?.benefits, isNotEmpty);
     });
 
+    test(
+      'keeps and reloads the selected inclusions through a catalogue refresh',
+      () async {
+        final api = _FakeDetailApi(result: _detailed);
+        final controller = ServiceController(
+          repository: _CatalogueRepository(),
+          initialServices: const [_plain],
+          detailApi: api,
+        );
+        addTearDown(controller.dispose);
+        controller.selectService(_plain);
+        await Future<void>.delayed(Duration.zero);
+        final observed = <List<String>?>[];
+        controller.addListener(
+          () => observed.add(controller.selectedService?.detail?.benefits),
+        );
+
+        expect(await controller.refreshServices(), isTrue);
+        expect(api.calls, 2);
+        expect(observed, isNotEmpty);
+        expect(observed, everyElement(['Menyapu dan mengepel lantai']));
+      },
+    );
     test('only fetches a service detail once', () async {
       final api = _FakeDetailApi(result: _detailed);
       final controller = ServiceController(

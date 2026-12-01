@@ -1,8 +1,31 @@
+import 'package:cleango_app/core/network/api_client.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:cleango_app/core/network/api_config.dart';
 import 'package:cleango_app/features/service/data/customer_service_remote_data_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('loads public service inclusions without a customer session', () async {
+    final client = ApiClient(
+      baseUrl: 'https://example.test',
+      client: MockClient((request) async {
+        expect(request.url.path, '/api/customer/services/2');
+        expect(request.headers['authorization'], isNull);
+        return http.Response(
+          '{"data":{"id":2,"name":"Kost Room Cleaning","inclusions":[{"description":"Menyapu lantai"}]}}',
+          200,
+        );
+      }),
+    );
+    addTearDown(client.close);
+
+    final service = await CustomerServiceDetailApi(client: client)
+        .fetchDetail('2');
+
+    expect(service?.detail?.benefits, ['Menyapu lantai']);
+  });
+
   group('CustomerServiceRemoteDataSource.toServiceModel', () {
     test('maps backend service JSON into the existing ServiceModel shape', () {
       final service = CustomerServiceRemoteDataSource.toServiceModel({

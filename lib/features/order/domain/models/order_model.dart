@@ -357,8 +357,6 @@ class OrderHistoryModel {
     this.hasReview = false,
     this.backendBookingId,
     this.paymentStatus,
-    this.refundDeadlineAt,
-    this.reviewDeadlineAt,
     this.rating,
     this.cleanerName = '',
     this.cleanerAvatarPath = '',
@@ -383,18 +381,12 @@ class OrderHistoryModel {
   final String? backendBookingId;
   final double? rating;
   final String? paymentStatus;
-  final DateTime? refundDeadlineAt;
-  final DateTime? reviewDeadlineAt;
   bool get isCancelled =>
       ['BATAL', 'DIBATALKAN', 'CANCELLED'].contains(status.toUpperCase());
-  bool get hasPaidRefundWindow =>
+  bool get needsRefundContact =>
       backendBookingId != null &&
-      isCancelled &&
-      paymentStatus?.trim().toLowerCase() == 'paid' &&
-      refundDeadlineAt != null;
-
-  bool canRequestRefundAt(DateTime now) =>
-      hasPaidRefundWindow && now.isBefore(refundDeadlineAt!);
+      paymentMethod.toLowerCase() == 'qris' &&
+      paymentStatus == 'paid';
   final String cleanerName;
   final String cleanerAvatarPath;
   final OrderReviewModel? review;
@@ -417,9 +409,6 @@ class OrderHistoryModel {
     bool? hasReview,
     String? backendBookingId,
     String? paymentStatus,
-    DateTime? refundDeadlineAt,
-    DateTime? reviewDeadlineAt,
-    bool clearRefundDeadline = false,
     double? rating,
     String? cleanerName,
     String? cleanerAvatarPath,
@@ -443,10 +432,6 @@ class OrderHistoryModel {
       hasReview: hasReview ?? this.hasReview,
       backendBookingId: backendBookingId ?? this.backendBookingId,
       paymentStatus: paymentStatus ?? this.paymentStatus,
-      refundDeadlineAt: clearRefundDeadline
-          ? null
-          : refundDeadlineAt ?? this.refundDeadlineAt,
-      reviewDeadlineAt: reviewDeadlineAt ?? this.reviewDeadlineAt,
       rating: rating ?? this.rating,
       cleanerName: cleanerName ?? this.cleanerName,
       cleanerAvatarPath: cleanerAvatarPath ?? this.cleanerAvatarPath,

@@ -1,24 +1,68 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../shared/contact/contact_launcher.dart';
-import '../../chatbot/pages/chatbot_page.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/photo_preview.dart';
 import '../../../shared/widgets/remote_or_asset_image.dart';
 import '../../../shared/widgets/user_avatar.dart';
 import '../../profile/controllers/profile_controller.dart';
 import '../domain/models/order_model.dart';
 
-class HistoryOrderDetailPage extends StatelessWidget {
+class HistoryOrderDetailPage extends StatefulWidget {
   const HistoryOrderDetailPage({
     required this.order,
     required this.onReorder,
+    this.refreshOrder,
+    this.onReview,
     super.key,
   });
 
   final OrderHistoryModel order;
   final VoidCallback onReorder;
+  final Future<OrderHistoryModel?> Function()? refreshOrder;
+  final VoidCallback? onReview;
+
+  @override
+  State<HistoryOrderDetailPage> createState() => _HistoryOrderDetailPageState();
+}
+
+class _HistoryOrderDetailPageState extends State<HistoryOrderDetailPage> {
+  OrderHistoryModel? _freshOrder;
+  Timer? _refundTimer;
+  OrderHistoryModel get order => _freshOrder ?? widget.order;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleRefundExpiry();
+    unawaited(_refreshOrder());
+  }
+
+  Future<void> _refreshOrder() async {
+    final fresh = await widget.refreshOrder?.call();
+    if (!mounted || fresh == null) return;
+    setState(() => _freshOrder = fresh);
+    _scheduleRefundExpiry();
+  }
+
+  void _scheduleRefundExpiry() {
+    _refundTimer?.cancel();
+    final remaining = order.refundDeadlineAt?.difference(DateTime.now());
+    if (remaining == null || remaining <= Duration.zero) return;
+    _refundTimer = Timer(remaining, () {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _refundTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -45,18 +89,17 @@ class HistoryOrderDetailPage extends StatelessWidget {
                         _ServiceSummary(order: order),
                         const SizedBox(height: 14),
                         if (isCancelled) ...[
-                          _CancelledNotice(order: order),
-                          const SizedBox(height: 14),
-                        ],
-                        if (!isCancelled && order.needsRefundContact) ...[
-                          _SectionCard(
-                            title: 'Pengembalian Dana',
-                            child: OutlinedButton.icon(
-                              onPressed: () =>
-                                  openRefundChat(context, order.orderId),
-                              icon: const Icon(Icons.open_in_new, size: 18),
-                              label: const Text('Ajukan lewat WhatsApp CS'),
-                            ),
+                          _CancelledNotice(
+                            paymentExpired:
+                                order.paymentStatus == 'expired' &&
+                                order.paymentMethod.trim().toLowerCase() ==
+                                    'qris',
+                            refund: order.hasPaidRefundWindow
+                                ? _RefundNotice(
+                                    order: order,
+                                    onExpired: () => setState(() {}),
+                                  )
+                                : null,
                           ),
                           const SizedBox(height: 14),
                         ],
@@ -186,11 +229,27 @@ class HistoryOrderDetailPage extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (order.rating != null) ...[
+                        if (order.rating != null ||
+                            widget.onReview != null) ...[
                           const SizedBox(height: 14),
                           _SectionCard(
                             title: 'Ulasan Anda',
-                            child: _ReviewDetails(order: order),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (order.rating != null)
+                                  _ReviewDetails(order: order),
+                                if (widget.onReview != null)
+                                  TextButton(
+                                    onPressed: widget.onReview,
+                                    child: Text(
+                                      order.hasReview
+                                          ? 'Edit Ulasan'
+                                          : 'Beri Ulasan',
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         ],
                       ],
@@ -213,7 +272,7 @@ class HistoryOrderDetailPage extends StatelessWidget {
           child: SizedBox(
             height: 50,
             child: FilledButton.icon(
-              onPressed: onReorder,
+              onPressed: widget.onReorder,
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primaryAction,
                 foregroundColor: Colors.white,
@@ -530,13 +589,17 @@ class _ReviewDetails extends StatelessWidget {
             runSpacing: 8,
             children: review.photoPaths
                 .map(
-                  (path) => ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: RemoteOrAssetImage(
-                      source: path,
-                      width: 76,
-                      height: 76,
-                      fit: BoxFit.cover,
+                  (path) => PhotoPreview(
+                    source: path,
+                    label: 'foto ulasan',
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: RemoteOrAssetImage(
+                        source: path,
+                        width: 76,
+                        height: 76,
+                        fit: BoxFit.cover,
+                      ),
                     ),
                   ),
                 )
@@ -580,9 +643,10 @@ class _RoundIcon extends StatelessWidget {
 }
 
 class _CancelledNotice extends StatelessWidget {
-  const _CancelledNotice({required this.order});
+  const _CancelledNotice({this.refund, required this.paymentExpired});
 
-  final OrderHistoryModel order;
+  final Widget? refund;
+  final bool paymentExpired;
 
   @override
   Widget build(BuildContext context) {
@@ -614,41 +678,61 @@ class _CancelledNotice extends StatelessWidget {
               ),
             ],
           ),
-          if (order.needsRefundContact) ...[
+          if (refund case final content?) ...[
+            const SizedBox(height: 10),
+            content,
+          ],
+          if (paymentExpired) ...[
             const SizedBox(height: 10),
             const Text(
-              'Pengembalian dana tidak otomatis. Untuk mengajukan pengembalian dana, hubungi CS di 082140636747. Anda juga dapat bertanya kepada Boo untuk panduan; Boo tidak memproses atau menyetujui pengembalian dana.',
-              style: TextStyle(
-                color: Color(0xFF9F1239),
-                fontFamily: AppTheme.fontFamily,
-                fontSize: 12.5,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => openRefundChat(context, order.orderId),
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: const Text('WhatsApp CS'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const ChatbotPage(
-                        initialMessage: 'Bagaimana cara mengajukan pengembalian dana QRIS untuk pesanan CleanGo yang dibatalkan?',
-                      ),
-                    ),
-                  ),
-                  child: const Text('Tanya Boo'),
-                ),
-              ],
+              'Pembayaran QRIS kedaluwarsa. Jika saldo terpotong, hubungi CS CleanGo untuk verifikasi.',
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+class _RefundNotice extends StatelessWidget {
+  const _RefundNotice({required this.order, required this.onExpired});
+
+  final OrderHistoryModel order;
+  final VoidCallback onExpired;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!order.canRequestRefundAt(DateTime.now())) {
+      return const Text(
+        'Masa pengajuan pengembalian dana 48 jam sudah berakhir.',
+      );
+    }
+    final localizations = MaterialLocalizations.of(context);
+    final wib = order.refundDeadlineAt!.toUtc().add(const Duration(hours: 7));
+    final date = localizations.formatMediumDate(wib);
+    final time = localizations.formatTimeOfDay(
+      TimeOfDay.fromDateTime(wib),
+      alwaysUse24HourFormat: true,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Ajukan dalam 48 jam. Tenggat $date pukul $time WIB.'),
+        const SizedBox(height: 6),
+        const Text('CS akan memeriksa pengajuan Anda.'),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          onPressed: () {
+            if (!order.canRequestRefundAt(DateTime.now())) {
+              onExpired();
+              return;
+            }
+            openRefundChat(context, order.orderId);
+          },
+          icon: const Icon(Icons.open_in_new, size: 18),
+          label: const Text('Ajukan refund lewat WhatsApp CS'),
+        ),
+      ],
     );
   }
 }

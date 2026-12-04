@@ -138,6 +138,20 @@ class CustomerBookingApi {
   }
 
   Future<CustomerBookingSummary> fetchBookingSummary(String bookingId) async {
+    return CustomerBookingSummary.fromJson(await _fetchOwnedBooking(bookingId));
+  }
+
+  Future<({String? paymentStatus, DateTime? deadline})> fetchBookingRefund(
+    String bookingId,
+  ) async {
+    final data = await _fetchOwnedBooking(bookingId);
+    return (
+      paymentStatus: data['paymentStatus'] as String?,
+      deadline: DateTime.tryParse(data['refundDeadlineAt'] as String? ?? ''),
+    );
+  }
+
+  Future<Map<String, dynamic>> _fetchOwnedBooking(String bookingId) async {
     final token = await _token();
     if (token == null) throw StateError('Sesi pelanggan belum tersedia.');
     final res = await _client.get(
@@ -148,7 +162,7 @@ class CustomerBookingApi {
     if ('${data['id']}' != bookingId) {
       throw StateError('Respons tidak cocok dengan booking.');
     }
-    return CustomerBookingSummary.fromJson(data);
+    return data;
   }
 
   Future<CreatedBooking> fetchBooking(String bookingId) async {
@@ -353,11 +367,13 @@ class CustomerBookingSummary {
     this.recipientName = '',
     this.recipientPhone = '',
     this.landmark = '',
-  this.cleanerName = '',
-  this.cleanerPhone = '',
-  this.cleanerPhotoUrl = '',
-  this.cleanerCompletedBookings,
+    this.cleanerName = '',
+    this.cleanerPhone = '',
+    this.cleanerPhotoUrl = '',
+    this.cleanerCompletedBookings,
     this.paymentStatus,
+    this.refundDeadlineAt,
+    this.reviewDeadlineAt,
     this.paymentMethod = '',
     this.checkoutUrl,
     this.hasReview = false,
@@ -397,6 +413,8 @@ class CustomerBookingSummary {
   final int? cleanerCompletedBookings;
   final String? paymentStatus;
   final String paymentMethod;
+  final DateTime? refundDeadlineAt;
+  final DateTime? reviewDeadlineAt;
   final String? checkoutUrl;
   final bool hasReview;
   final bool reviewEditable;
@@ -456,6 +474,12 @@ class CustomerBookingSummary {
           ?.toInt(),
       paymentStatus: json['paymentStatus'] as String?,
       paymentMethod: json['paymentMethod'] as String? ?? '',
+      refundDeadlineAt: DateTime.tryParse(
+        json['refundDeadlineAt'] as String? ?? '',
+      ),
+      reviewDeadlineAt: DateTime.tryParse(
+        json['reviewDeadlineAt'] as String? ?? '',
+      ),
       checkoutUrl: json['checkoutUrl'] as String?,
       hasReview: json['hasReview'] == true,
       reviewEditable: json['reviewEditable'] == true,

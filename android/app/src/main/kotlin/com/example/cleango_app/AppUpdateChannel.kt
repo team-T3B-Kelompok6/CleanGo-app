@@ -1,7 +1,9 @@
 package com.example.cleango_app
 
 import android.Manifest
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -11,6 +13,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -24,6 +27,57 @@ import java.util.concurrent.Executors
 class AppUpdateChannel(private val activity: MainActivity) {
     companion object {
         private val checks = Executors.newSingleThreadExecutor()
+        private const val AVAILABLE_CHANNEL = "cleango_update_available"
+        private const val AVAILABLE_NOTIFICATION = 4103
+        private const val CHECK_INTERVAL_MS = 15 * 60 * 1000L
+        private var lastCheck: Long? = null
+    }
+
+    fun notifyIfUpdateAvailable() {
+        val context = activity.applicationContext
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
+        checks.execute {
+            val now = SystemClock.elapsedRealtime()
+            val previous = lastCheck
+            if (previous != null && now - previous < CHECK_INTERVAL_MS) return@execute
+            lastCheck = now
+            try {
+                val prefs = context.getSharedPreferences("update-settings", Context.MODE_PRIVATE)
+                val files = AppUpdateFiles(context)
+                val release = files.readRelease()
+                val installed = with(files) { installedPackage().version() }
+                val manager = context.getSystemService(NotificationManager::class.java)
+                if (release.version <= installed) {
+                    manager.cancel(AVAILABLE_NOTIFICATION)
+                    return@execute
+                }
+                if (release.version <= prefs.getLong("last-notified-version", 0L)) return@execute
+                if (Build.VERSION.SDK_INT >= 26) {
+                    manager.createNotificationChannel(NotificationChannel(
+                        AVAILABLE_CHANNEL, "Versi baru CleanGo", NotificationManager.IMPORTANCE_DEFAULT,
+                    ))
+                    if (manager.getNotificationChannel(AVAILABLE_CHANNEL)?.importance ==
+                        NotificationManager.IMPORTANCE_NONE) return@execute
+                }
+                if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return@execute
+                val openApp = Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                )
+                val open = PendingIntent.getActivity(context, AVAILABLE_NOTIFICATION, openApp,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                manager.notify(AVAILABLE_NOTIFICATION, NotificationCompat.Builder(context, AVAILABLE_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Pembaruan CleanGo tersedia")
+                    .setContentText("Buka CleanGo untuk memperbarui ke versi terbaru.")
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build())
+                prefs.edit().putLong("last-notified-version", release.version).apply()
+            } catch (_: Exception) {
+                // A foreground release check must not interrupt normal app use.
+            }
+        }
     }
 
     fun handle(call: MethodCall, result: MethodChannel.Result) {

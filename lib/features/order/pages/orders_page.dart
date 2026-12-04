@@ -1242,21 +1242,71 @@ class _OrderHistoryView extends StatelessWidget {
         itemCount: history.length,
         separatorBuilder: (_, _) => const SizedBox(height: 14),
         itemBuilder: (context, index) {
-          return _HistoryOrderCard(order: history[index]);
+          final order = history[index];
+          return _HistoryOrderCard(key: ValueKey(order.orderId), order: order);
         },
       ),
     );
   }
 }
 
-class _HistoryOrderCard extends StatelessWidget {
-  const _HistoryOrderCard({required this.order});
+class _HistoryOrderCard extends StatefulWidget {
+  const _HistoryOrderCard({required this.order, super.key});
 
   final OrderHistoryModel order;
 
   @override
+  State<_HistoryOrderCard> createState() => _HistoryOrderCardState();
+}
+
+class _HistoryOrderCardState extends State<_HistoryOrderCard> {
+  Timer? _reviewTimer;
+  bool _reviewExpired = false;
+  OrderHistoryModel get order => widget.order;
+
+  bool get _showReviewButton =>
+      order.canReview &&
+      !order.hasReview &&
+      !_reviewExpired &&
+      (order.reviewDeadlineAt?.isAfter(DateTime.now()) ??
+          true);
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleReviewExpiry();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HistoryOrderCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.order.reviewDeadlineAt != order.reviewDeadlineAt ||
+        oldWidget.order.canReview != order.canReview ||
+        oldWidget.order.hasReview != order.hasReview) {
+      _reviewExpired = false;
+      _scheduleReviewExpiry();
+    }
+  }
+
+  void _scheduleReviewExpiry() {
+    _reviewTimer?.cancel();
+    final deadline = order.reviewDeadlineAt;
+    if (!_showReviewButton || deadline == null) return;
+    _reviewTimer = Timer(deadline.difference(DateTime.now()), () {
+      if (mounted) setState(() => _reviewExpired = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _reviewTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final isCancelled = order.isCancelled;
+    final canStartReview = _showReviewButton;
     final profileAvatar = context.watch<ProfileController>().avatarUrl;
     return _OrderSurface(
       padding: const EdgeInsets.all(14),
@@ -1357,139 +1407,90 @@ class _HistoryOrderCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          if (order.canReview)
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 40,
-                    child: OutlinedButton.icon(
-                      onPressed: () => _openReviewDialog(context, order),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.primaryAction,
-                        backgroundColor: const Color(0xFFF8FCFB),
-                        side: const BorderSide(color: AppColors.primaryBorder),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 40,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      if (_showReviewButton) {
+                        _openReviewDialog(context, order);
+                      } else {
+                        _openOrderDetail(context, order);
+                      }
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primaryAction,
+                      side: const BorderSide(color: AppColors.primaryBorder),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
                       ),
-                      icon: const Icon(
-                        Icons.star_rounded,
-                        size: 17,
-                        color: Color(0xFFF59E0B),
-                      ),
-                      label: Text(
-                        order.hasReview ? 'Edit Ulasan' : 'Beri Ulasan',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: AppTheme.fontFamily,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    icon: canStartReview
+                        ? const Icon(
+                            Icons.star_rounded,
+                            size: 16,
+                            color: Color(0xFFF59E0B),
+                          )
+                        : const Icon(Icons.receipt_long_outlined, size: 16),
+                    label: Text(
+                      canStartReview ? 'Beri Ulasan' : 'Detail Pesanan',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: AppTheme.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: SizedBox(
-                    height: 40,
-                    child: FilledButton.icon(
-                      onPressed: () => _handleReorder(context, order),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primaryAction,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: SizedBox(
+                  height: 40,
+                  child: FilledButton.icon(
+                    onPressed: () => _handleReorder(context, order),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.primaryAction,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(9),
                       ),
-                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text(
-                        'Pesan Lagi',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: AppTheme.fontFamily,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text(
+                      'Pesan Lagi',
+                      style: TextStyle(
+                        fontFamily: AppTheme.fontFamily,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
                 ),
-              ],
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 40,
-                    child: OutlinedButton.icon(
-                      onPressed: () => _openOrderDetail(context, order),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.primaryAction,
-                        side: const BorderSide(color: AppColors.primaryBorder),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      icon: const Icon(Icons.receipt_long_outlined, size: 16),
-                      label: const Text(
-                        'Lihat Detail',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: AppTheme.fontFamily,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: SizedBox(
-                    height: 40,
-                    child: FilledButton.icon(
-                      onPressed: () => _handleReorder(context, order),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primaryAction,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      icon: const Icon(Icons.refresh_rounded, size: 16),
-                      label: const Text(
-                        'Pesan Lagi',
-                        style: TextStyle(
-                          fontFamily: AppTheme.fontFamily,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
+          ),
         ],
       ),
     );
   }
 
   void _openOrderDetail(BuildContext context, OrderHistoryModel order) {
+    final controller = context.read<OrderController>();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (detailContext) => HistoryOrderDetailPage(
           order: order,
+          refreshOrder: () => controller.refreshHistoryDetail(order),
+          onReview: order.hasReview && order.canReview
+              ? () => _openReviewDialog(detailContext, order)
+              : null,
           onReorder: () => _handleReorder(detailContext, order),
         ),
       ),

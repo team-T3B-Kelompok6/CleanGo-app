@@ -1,5 +1,6 @@
 import 'package:cleango_app/core/theme/app_theme.dart';
 import 'package:cleango_app/features/booking/controllers/booking_controller.dart';
+import 'package:cleango_app/features/booking/data/customer_booking_api.dart';
 import 'package:cleango_app/features/order/controllers/order_controller.dart';
 import 'package:cleango_app/features/order/pages/orders_page.dart';
 import 'package:cleango_app/features/order/pages/review_rating_page.dart';
@@ -40,7 +41,114 @@ String _addOrder(OrderController orders, String name, {int days = 3}) {
   return orders.scheduledOrder.orderNumber;
 }
 
+class _ReviewHistoryApi extends CustomerBookingApi {
+  _ReviewHistoryApi({this.noDeadline = false});
+
+  final bool noDeadline;
+  final deadline = DateTime.now().add(const Duration(minutes: 1));
+
+  @override
+  Future<List<CustomerBookingSummary>> fetchBookings() async => [
+    for (final (id, status, reviewed, reviewEnds) in [
+      ('fresh', 'Selesai', false, noDeadline ? null : deadline),
+      ('rated', 'Selesai', true, null),
+      ('expired', 'Selesai', false, DateTime.now().subtract(const Duration(hours: 1))),
+      ('cancelled', 'Batal', false, null),
+    ])
+      CustomerBookingSummary(
+        id: id,
+        code: id,
+        date: '2026-12-02',
+        time: '09:00',
+        service: 'Layanan $id',
+        servicePrice: 100000,
+        platformFee: 5000,
+        discountAmount: 0,
+        totalAmount: 105000,
+        status: status,
+        notes: '',
+        address: '',
+        reviewEditable: status == 'Selesai',
+        hasReview: reviewed,
+        reviewRating: reviewed ? 5 : null,
+        reviewDeadlineAt: reviewEnds,
+      ),
+  ];
+}
+
 void main() {
+  testWidgets('legacy completed order can start its first review without a deadline', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1280));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final orders = OrderController(bookingApi: _ReviewHistoryApi(noDeadline: true));
+    addTearDown(orders.dispose);
+    await orders.loadFromApi();
+    final order = orders.historyOrders.singleWhere((order) => order.orderId == '#fresh');
+    expect(order.backendBookingId, isNotNull);
+    expect(order.reviewDeadlineAt, isNull);
+    await tester.pumpWidget(_host(orders, const OrdersPage()));
+    await tester.tap(find.text('Riwayat'));
+    await _finishTransition(tester);
+    final card = find.byKey(const ValueKey('#fresh'));
+    final button = find.descendant(of: card, matching: find.text('Beri Ulasan'));
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await _finishTransition(tester);
+    expect(find.byType(ReviewRatingPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('history opens unrated orders directly until the deadline', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(420, 1280));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final orders = OrderController(bookingApi: _ReviewHistoryApi());
+    addTearDown(orders.dispose);
+    await orders.loadFromApi();
+    expect(orders.historyOrders, hasLength(4));
+
+    await tester.pumpWidget(_host(orders, const OrdersPage()));
+    await tester.tap(find.text('Riwayat'));
+    await _finishTransition(tester);
+    final fresh = find.byKey(const ValueKey('#fresh'));
+    final rate = find.descendant(of: fresh, matching: find.text('Beri Ulasan'));
+    await tester.ensureVisible(rate);
+    await tester.tap(rate);
+    await _finishTransition(tester);
+    expect(find.byType(ReviewRatingPage), findsOneWidget);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.pop();
+    await _finishTransition(tester);
+    await tester.pump(const Duration(minutes: 1));
+    expect(
+      find.descendant(of: fresh, matching: find.text('Detail Pesanan')),
+      findsOneWidget,
+    );
+    for (final order in orders.historyOrders) {
+      final card = find.byKey(ValueKey(order.orderId));
+      await tester.scrollUntilVisible(
+        card,
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final button = find.descendant(
+        of: card,
+        matching: find.text('Detail Pesanan'),
+      );
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await _finishTransition(tester);
+      expect(find.text(order.orderId), findsOneWidget);
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.pop();
+      await _finishTransition(tester);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('each tracking button selects its own active order', (
     tester,
   ) async {

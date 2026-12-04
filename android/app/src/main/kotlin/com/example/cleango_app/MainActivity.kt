@@ -34,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var pendingCancellationSignal: CancellationSignal? = null
     private var pendingTimeoutRunnable: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val updater by lazy { AppUpdateChannel(this) }
 
     companion object {
         private const val REQUEST_LOCATION_PERMISSIONS = 1001
@@ -52,10 +53,14 @@ class MainActivity : FlutterActivity() {
         PushNotificationChannel.handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        updater.notifyIfUpdateAvailable()
+    }
+
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         PushNotificationChannel.register(this, flutterEngine)
-        val updater = AppUpdateChannel(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.cleango.app/update")
             .setMethodCallHandler(updater::handle)
         locationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.cleango.app/location")

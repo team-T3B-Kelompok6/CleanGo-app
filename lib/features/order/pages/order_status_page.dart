@@ -337,7 +337,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                           ),
                         ],
                         const SizedBox(height: 14),
-                        _buildSupportHelpCard(context, order),
+                        _buildSupportHelpCard(context),
                       ],
                     ),
                   );
@@ -689,7 +689,8 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
                 ),
                 child: ClipOval(
                   child: RemoteOrAssetImage(
-                    source: (order.cleanerPhotoUrl != null &&
+                    source:
+                        (order.cleanerPhotoUrl != null &&
                             order.cleanerPhotoUrl!.isNotEmpty)
                         ? order.cleanerPhotoUrl!
                         : order.cleanerAvatarPath,
@@ -1138,21 +1139,7 @@ class _OrderStatusPageState extends State<OrderStatusPage> {
     );
   }
 
-  Widget _buildSupportHelpCard(
-    BuildContext context,
-    ScheduledOrderModel order,
-  ) {
-    final showRefund =
-        order.backendBookingId != null &&
-        order.paymentMethod.toLowerCase() == 'qris' &&
-        order.paymentState == 'paid';
-    if (showRefund) {
-      return OutlinedButton.icon(
-        onPressed: () => openRefundChat(context, order.orderNumber),
-        icon: const Icon(Icons.support_agent_rounded, size: 20),
-        label: const Text('Ajukan pengembalian dana lewat WhatsApp CS'),
-      );
-    }
+  Widget _buildSupportHelpCard(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(

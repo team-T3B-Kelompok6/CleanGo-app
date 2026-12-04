@@ -829,6 +829,24 @@ class OrderController extends ChangeNotifier {
     );
   }
 
+  Future<OrderHistoryModel?> refreshHistoryDetail(
+    OrderHistoryModel order,
+  ) async {
+    final api = _bookingApi;
+    final bookingId = order.backendBookingId;
+    if (api == null || bookingId == null) return null;
+    try {
+      final refund = await api.fetchBookingRefund(bookingId);
+      return order.copyWith(
+        paymentStatus: refund.paymentStatus ?? '',
+        refundDeadlineAt: refund.deadline,
+        clearRefundDeadline: refund.deadline == null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   OrderHistoryModel _historyFromBooking(CustomerBookingSummary booking) {
     final scheduled = booking.scheduledAt;
     return OrderHistoryModel(
@@ -849,6 +867,8 @@ class OrderController extends ChangeNotifier {
       hasReview: booking.hasReview,
       backendBookingId: booking.id,
       paymentStatus: booking.paymentStatus,
+      refundDeadlineAt: booking.refundDeadlineAt,
+      reviewDeadlineAt: booking.reviewDeadlineAt,
       paymentMethod: booking.paymentMethod.isEmpty
           ? 'Belum dipilih'
           : booking.paymentMethod.toLowerCase() == 'cash'
